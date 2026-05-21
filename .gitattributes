@@ -1,0 +1,2 @@
+backend/public/uploads/** filter=lfs diff=lfs merge=lfs -text
+legacy-php/Zora-Online-Shopping/uploads/** filter=lfs diff=lfs merge=lfs -text
