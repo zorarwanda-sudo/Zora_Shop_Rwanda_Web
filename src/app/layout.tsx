@@ -1,0 +1,92 @@
+import type { Metadata, Viewport } from 'next';
+import './globals.css';
+import { Providers } from '@/context/Providers';
+import { SplashScreen } from '@/components/common/SplashScreen';
+
+export const viewport: Viewport = {
+  width: 'device-width',
+  initialScale: 1,
+  maximumScale: 5,
+};
+
+export const metadata: Metadata = {
+  title: 'Zora Online Shopping | Latest Fashion & Electronics in Rwanda',
+  description:
+    'Discover the latest fashion trends and top-quality tech at Zora Online Shopping. Shop clothes, shoes, and accessories with fast delivery in Kigali and across Rwanda.',
+  keywords: 'Online shopping Rwanda, Zora shop Rwanda, buy clothes online Kigali, women fashion Rwanda, Kigali electronics',
+  icons: {
+    icon: '/uploads/icon.png',
+    shortcut: '/uploads/icon.png',
+    apple: '/uploads/icon.png'
+  }
+};
+
+export default function RootLayout({
+  children
+}: {
+  children: React.ReactNode;
+}) {
+  return (
+    <html lang="en">
+      <head>
+        <link rel="preconnect" href="https://fonts.googleapis.com" />
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
+        <link
+          href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,400;0,600;0,700;0,900;1,700;1,900&family=DM+Sans:wght@300;400;500;600;700;800&display=swap"
+          rel="stylesheet"
+        />
+        <link
+          href="https://cdnjs.cloudflare.com/ajax/libs/bootstrap/5.3.2/css/bootstrap.min.css"
+          rel="stylesheet"
+        />
+        <link
+          href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css"
+          rel="stylesheet"
+        />
+        <link
+          href="https://cdn.jsdelivr.net/gh/lipis/flag-icons@7.0.0/css/flag-icons.min.css"
+          rel="stylesheet"
+        />
+        <script
+          type="application/ld+json"
+          dangerouslySetInnerHTML={{
+            __html: JSON.stringify({
+              '@context': 'https://schema.org',
+              '@graph': [
+                {
+                  '@type': 'WebSite',
+                  name: 'Zora Online Shopping',
+                  url: 'https://zora.rw/',
+                  potentialAction: {
+                    '@type': 'SearchAction',
+                    target: 'https://zora.rw/shop?search={search_term_string}',
+                    'query-input': 'required name=search_term_string'
+                  }
+                },
+                {
+                  '@type': 'LocalBusiness',
+                  name: 'Zora Online Shopping Rwanda',
+                  image: 'https://zora.rw/uploads/logo.png',
+                  address: {
+                    '@type': 'PostalAddress',
+                    streetAddress: 'Kigali City',
+                    addressLocality: 'Kigali',
+                    addressCountry: 'RW'
+                  },
+                  telephone: '+250785242513',
+                  url: 'https://zora.rw/'
+                }
+              ]
+            })
+          }}
+        />
+      </head>
+      <body className="page-fade-up">
+        <Providers>
+          <SplashScreen />
+          {children}
+        </Providers>
+      </body>
+    </html>
+  );
+}
