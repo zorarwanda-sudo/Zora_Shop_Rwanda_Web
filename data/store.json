@@ -1,0 +1,792 @@
+{
+  "products": [
+    {
+      "id": 50,
+      "category_id": 51,
+      "cat_name": "Accessories",
+      "name": "Earrings",
+      "description": "Chic elegant earrings with premium design, perfect for any occasion.",
+      "price": 9000,
+      "discount_price": null,
+      "discount_expiry": null,
+      "image": "earrings-1.jpeg",
+      "gallery_images": [
+        "earrings-1.jpeg"
+      ],
+      "stock": 25,
+      "rating": 5,
+      "review_count": 14,
+      "is_featured": true,
+      "is_new": true,
+      "tags": [
+        "accessories",
+        "earrings",
+        "jewelry"
+      ],
+      "sizes": [
+        "Standard"
+      ],
+      "created_at": "2026-09-08T10:00:00Z"
+    },
+    {
+      "id": 42,
+      "category_id": 54,
+      "cat_name": "Sports",
+      "name": "Gym Gloves",
+      "description": "Durable breathable workout gym gloves for training, cycling, and weightlifting.",
+      "price": 14000,
+      "discount_price": null,
+      "discount_expiry": null,
+      "image": "gym-gloves-1.jpeg",
+      "gallery_images": [
+        "gym-gloves-1.jpeg",
+        "girls-gym-gloves-1.jpeg"
+      ],
+      "stock": 30,
+      "rating": 4.8,
+      "review_count": 22,
+      "is_featured": true,
+      "is_new": false,
+      "tags": [
+        "sports",
+        "gym",
+        "gloves",
+        "fitness"
+      ],
+      "sizes": [
+        "M",
+        "L",
+        "XL"
+      ],
+      "created_at": "2026-09-05T11:00:00Z"
+    },
+    {
+      "id": 36,
+      "category_id": 48,
+      "cat_name": "Fashion",
+      "name": "Air Force",
+      "description": "Classic Air Force sneakers featuring iconic styling and premium comfort.",
+      "price": 30000,
+      "discount_price": null,
+      "discount_expiry": null,
+      "image": "air-force-1.webp",
+      "gallery_images": [
+        "air-force-1.webp",
+        "air-force-black-1.webp"
+      ],
+      "stock": 20,
+      "rating": 4.9,
+      "review_count": 35,
+      "is_featured": true,
+      "is_new": false,
+      "tags": [
+        "fashion",
+        "shoes",
+        "air force",
+        "sneakers"
+      ],
+      "sizes": [
+        "40",
+        "41",
+        "42",
+        "43",
+        "44",
+        "45"
+      ],
+      "created_at": "2026-09-01T09:00:00Z"
+    },
+    {
+      "id": 39,
+      "category_id": 53,
+      "cat_name": "Electronics",
+      "name": "Laptop Stander",
+      "description": "Foldable ergonomic aluminum laptop stand for comfortable posture and heat dissipation.",
+      "price": 16000,
+      "discount_price": null,
+      "discount_expiry": null,
+      "image": "laptop-stander.png",
+      "gallery_images": [
+        "laptop-stander.png"
+      ],
+      "stock": 18,
+      "rating": 4.7,
+      "review_count": 19,
+      "is_featured": true,
+      "is_new": false,
+      "tags": [
+        "electronics",
+        "laptop stand",
+        "office"
+      ],
+      "sizes": [
+        "Universal"
+      ],
+      "created_at": "2026-09-02T12:00:00Z"
+    },
+    {
+      "id": 51,
+      "category_id": 51,
+      "cat_name": "Accessories",
+      "name": "Hair Clips",
+      "description": "Trendy strong-hold hair claw clips for effortless hairstyles.",
+      "price": 7000,
+      "discount_price": null,
+      "discount_expiry": null,
+      "image": "hair-clips-1.jpeg",
+      "gallery_images": [
+        "hair-clips-1.jpeg"
+      ],
+      "stock": 40,
+      "rating": 4.8,
+      "review_count": 27,
+      "is_featured": true,
+      "is_new": true,
+      "tags": [
+        "accessories",
+        "hair",
+        "clips"
+      ],
+      "sizes": [
+        "Standard"
+      ],
+      "created_at": "2026-09-09T08:00:00Z"
+    },
+    {
+      "id": 54,
+      "category_id": 48,
+      "cat_name": "Fashion",
+      "name": "NaN",
+      "description": "Trendy fashion wear, stylish and comfortable.",
+      "price": 10000,
+      "discount_price": null,
+      "discount_expiry": null,
+      "image": "nan.png",
+      "gallery_images": [
+        "nan.png",
+        "nan-1.png",
+        "nan-2.jpg",
+        "nan-black.png"
+      ],
+      "stock": 15,
+      "rating": 4.5,
+      "review_count": 8,
+      "is_featured": false,
+      "is_new": true,
+      "tags": [
+        "fashion",
+        "wear"
+      ],
+      "sizes": [
+        "S",
+        "M",
+        "L"
+      ],
+      "created_at": "2026-09-10T14:00:00Z"
+    },
+    {
+      "id": 52,
+      "category_id": 54,
+      "cat_name": "Sports",
+      "name": "Girls Gym Gloves",
+      "description": "Comfortable padded gym gloves tailored for ladies with breathable back and wrist strap.",
+      "price": 16000,
+      "discount_price": null,
+      "discount_expiry": null,
+      "image": "girls-gym-gloves-1.jpeg",
+      "gallery_images": [
+        "girls-gym-gloves-1.jpeg"
+      ],
+      "stock": 25,
+      "rating": 4.9,
+      "review_count": 12,
+      "is_featured": false,
+      "is_new": true,
+      "tags": [
+        "sports",
+        "gym",
+        "gloves",
+        "girls"
+      ],
+      "sizes": [
+        "S",
+        "M",
+        "L"
+      ],
+      "created_at": "2026-09-09T15:00:00Z"
+    },
+    {
+      "id": 49,
+      "category_id": 56,
+      "cat_name": "Jewels",
+      "name": "Louis Bracelet",
+      "description": "Modern luxury monogram chain bracelet with polished finish and secure lock.",
+      "price": 5000,
+      "discount_price": null,
+      "discount_expiry": null,
+      "image": "louis-bracelet-2.jpeg",
+      "gallery_images": [
+        "louis-bracelet-2.jpeg"
+      ],
+      "stock": 20,
+      "rating": 4.9,
+      "review_count": 17,
+      "is_featured": false,
+      "is_new": true,
+      "tags": [
+        "jewels",
+        "bracelet",
+        "louis"
+      ],
+      "sizes": [
+        "19cm",
+        "21cm"
+      ],
+      "created_at": "2026-09-08T09:00:00Z"
+    },
+    {
+      "id": 40,
+      "category_id": 53,
+      "cat_name": "Electronics",
+      "name": "Vacuum Cleaner",
+      "description": "High suction portable handheld cordless vacuum cleaner for car and home cleaning.",
+      "price": 11000,
+      "discount_price": null,
+      "discount_expiry": null,
+      "image": "vacuum-cleaner-1.jpeg",
+      "gallery_images": [
+        "vacuum-cleaner-1.jpeg"
+      ],
+      "stock": 14,
+      "rating": 4.6,
+      "review_count": 11,
+      "is_featured": false,
+      "is_new": false,
+      "tags": [
+        "electronics",
+        "vacuum",
+        "cleaner"
+      ],
+      "sizes": [
+        "Standard"
+      ],
+      "created_at": "2026-09-03T10:00:00Z"
+    },
+    {
+      "id": 41,
+      "category_id": 53,
+      "cat_name": "Electronics",
+      "name": "Phone stander",
+      "description": "Adjustable metal desk phone stand with anti-slip silicone base.",
+      "price": 6000,
+      "discount_price": null,
+      "discount_expiry": null,
+      "image": "phone-stander-1.jpeg",
+      "gallery_images": [
+        "phone-stander-1.jpeg"
+      ],
+      "stock": 50,
+      "rating": 4.7,
+      "review_count": 29,
+      "is_featured": false,
+      "is_new": false,
+      "tags": [
+        "electronics",
+        "phone stand",
+        "accessories"
+      ],
+      "sizes": [
+        "Universal"
+      ],
+      "created_at": "2026-09-04T12:00:00Z"
+    },
+    {
+      "id": 43,
+      "category_id": 55,
+      "cat_name": "Kids Accessories",
+      "name": "Kids Drawing Tablet",
+      "description": "10 inch LCD digital writing tablet for children with eye protection and one-touch erase.",
+      "price": 11000,
+      "discount_price": null,
+      "discount_expiry": null,
+      "image": "kids-drawing-tablet-1.jpeg",
+      "gallery_images": [
+        "kids-drawing-tablet-1.jpeg"
+      ],
+      "stock": 35,
+      "rating": 4.8,
+      "review_count": 23,
+      "is_featured": false,
+      "is_new": false,
+      "tags": [
+        "kids accessories",
+        "tablet",
+        "drawing"
+      ],
+      "sizes": [
+        "10 Inch"
+      ],
+      "created_at": "2026-09-06T14:00:00Z"
+    },
+    {
+      "id": 44,
+      "category_id": 53,
+      "cat_name": "Electronics",
+      "name": "Wireless Power Bank",
+      "description": "Fast charging magnetic wireless power bank with USB-C PD output.",
+      "price": 27000,
+      "discount_price": null,
+      "discount_expiry": null,
+      "image": "wireless-power-bank-1.jpeg",
+      "gallery_images": [
+        "wireless-power-bank-1.jpeg"
+      ],
+      "stock": 22,
+      "rating": 4.8,
+      "review_count": 31,
+      "is_featured": false,
+      "is_new": false,
+      "tags": [
+        "electronics",
+        "power bank",
+        "wireless charger"
+      ],
+      "sizes": [
+        "10000mAh"
+      ],
+      "created_at": "2026-09-07T16:00:00Z"
+    },
+    {
+      "id": 46,
+      "category_id": 51,
+      "cat_name": "Accessories",
+      "name": "Goyard Card Holder",
+      "description": "Luxury Goyardine pattern card holder with multiple card slots and cash pocket.",
+      "price": 12000,
+      "discount_price": null,
+      "discount_expiry": null,
+      "image": "goyard-card-holder-1.jpeg",
+      "gallery_images": [
+        "goyard-card-holder-1.jpeg"
+      ],
+      "stock": 16,
+      "rating": 4.9,
+      "review_count": 19,
+      "is_featured": false,
+      "is_new": false,
+      "tags": [
+        "accessories",
+        "wallet",
+        "goyard"
+      ],
+      "sizes": [
+        "Standard"
+      ],
+      "created_at": "2026-09-07T18:00:00Z"
+    },
+    {
+      "id": 47,
+      "category_id": 51,
+      "cat_name": "Accessories",
+      "name": "Cigerette Holder",
+      "description": "Pocket metallic protective case holder with spring latch.",
+      "price": 12000,
+      "discount_price": null,
+      "discount_expiry": null,
+      "image": "cigerette-holder-1.jpeg",
+      "gallery_images": [
+        "cigerette-holder-1.jpeg"
+      ],
+      "stock": 12,
+      "rating": 4.7,
+      "review_count": 10,
+      "is_featured": false,
+      "is_new": false,
+      "tags": [
+        "accessories",
+        "holder",
+        "case"
+      ],
+      "sizes": [
+        "Standard"
+      ],
+      "created_at": "2026-09-07T19:00:00Z"
+    },
+    {
+      "id": 48,
+      "category_id": 51,
+      "cat_name": "Accessories",
+      "name": "Whisky Flask",
+      "description": "Stainless steel hip flask with screw cap for carrying beverages securely.",
+      "price": 25000,
+      "discount_price": null,
+      "discount_expiry": null,
+      "image": "whisky-flask-1.jpeg",
+      "gallery_images": [
+        "whisky-flask-1.jpeg"
+      ],
+      "stock": 15,
+      "rating": 4.8,
+      "review_count": 15,
+      "is_featured": false,
+      "is_new": false,
+      "tags": [
+        "accessories",
+        "flask",
+        "whisky"
+      ],
+      "sizes": [
+        "8 oz"
+      ],
+      "created_at": "2026-09-07T20:00:00Z"
+    }
+  ],
+  "categories": [
+    {
+      "id": 48,
+      "name": "Fashion",
+      "icon": "fas fa-tshirt",
+      "image": "cat_1784724410_828.jpg"
+    },
+    {
+      "id": 51,
+      "name": "Accessories",
+      "icon": "fas fa-gem",
+      "image": "cat_1786380108_585.jpeg"
+    },
+    {
+      "id": 53,
+      "name": "Electronics",
+      "icon": "fas fa-laptop",
+      "image": "cat_1786380257_982.jpeg"
+    },
+    {
+      "id": 54,
+      "name": "Sports",
+      "icon": "fas fa-running",
+      "image": "cat_1786380316_235.jpeg"
+    },
+    {
+      "id": 55,
+      "name": "Kids Accessories",
+      "icon": "fas fa-child",
+      "image": "cat_1786380590_170.jpeg"
+    },
+    {
+      "id": 56,
+      "name": "Jewels",
+      "icon": "fas fa-ring",
+      "image": "cat_1786380615_182.jpeg"
+    }
+  ],
+  "orders": [
+    {
+      "user_id": 4,
+      "customer_name": "Customer User",
+      "customer_email": "customer@zora.rw",
+      "customer_phone": "+250788123456",
+      "total_amount": 145000,
+      "discount_amount": 0,
+      "shipping_province": "Northern Province (Amajyaruguru)",
+      "shipping_district": "Gicumbi",
+      "shipping_sector": "Nyankenke",
+      "shipping_cell": "",
+      "shipping_village": "",
+      "shipping_gate": "kg",
+      "shipping_address": "Northern Province (Amajyaruguru), Gicumbi District, Nyankenke Sector, kg",
+      "shipping_method": "Provincial Delivery (Bus Agency)",
+      "shipping_fee": 0,
+      "payment_method": "cash_on_delivery",
+      "payment_status": "Pending",
+      "order_notes": "",
+      "items": [
+        {
+          "id": 0,
+          "order_id": 0,
+          "product_id": 3,
+          "product_name": "Magnetic Wireless Power Bank 10,000mAh",
+          "image": "wireless-power-bank-1.jpeg",
+          "quantity": 1,
+          "price": 28000
+        },
+        {
+          "id": 0,
+          "order_id": 0,
+          "product_id": 2,
+          "product_name": "Goyard Saint Sulpice Card Holder",
+          "image": "goyard-card-holder-1.jpeg",
+          "color": "Classic Black",
+          "size": "Standard",
+          "quantity": 6,
+          "price": 19500
+        }
+      ],
+      "id": 1004,
+      "order_number": "ORD-3402",
+      "status": "Pending",
+      "created_at": "2026-09-10T14:14:15.419Z"
+    },
+    {
+      "id": 1001,
+      "order_number": "ORD-7821",
+      "user_id": 4,
+      "customer_name": "Steven Mwizerwa",
+      "customer_email": "steven@gmail.com",
+      "customer_phone": "0788990011",
+      "total_amount": 39500,
+      "shipping_province": "Kigali City",
+      "shipping_district": "Gasabo",
+      "shipping_sector": "Kimironko",
+      "shipping_cell": "Kibagabaga",
+      "shipping_village": "Rwinzovu",
+      "shipping_gate": "KG 15 Ave, House 24",
+      "shipping_address": "Kigali City, Gasabo, Kimironko, KG 15 Ave, House 24",
+      "shipping_method": "Standard Delivery (Kigali)",
+      "shipping_fee": 1500,
+      "payment_method": "mtn_momo",
+      "payment_status": "Paid",
+      "status": "Processing",
+      "rider_id": 3,
+      "rider_name": "Eric Mugisha",
+      "rider_phone": "0785112233",
+      "order_notes": "Call on arrival at the gate",
+      "created_at": "2026-09-09T14:22:00Z",
+      "items": [
+        {
+          "id": 1,
+          "order_id": 1001,
+          "product_id": 1,
+          "product_name": "Nike Air Force 1 Classic White",
+          "image": "air-force-1.webp",
+          "color": "Triple White",
+          "size": "42",
+          "quantity": 1,
+          "price": 38000
+        }
+      ]
+    },
+    {
+      "id": 1002,
+      "order_number": "ORD-7822",
+      "user_id": null,
+      "customer_name": "Aline Uwase",
+      "customer_email": "aline.u@yahoo.com",
+      "customer_phone": "0783445522",
+      "total_amount": 47500,
+      "shipping_province": "Kigali City",
+      "shipping_district": "Kicukiro",
+      "shipping_sector": "Niboye",
+      "shipping_cell": "Nyakabanda",
+      "shipping_village": "Gatare",
+      "shipping_gate": "KK 312 St, Gate 8",
+      "shipping_address": "Kigali City, Kicukiro, Niboye, KK 312 St, Gate 8",
+      "shipping_method": "Standard Delivery (Kigali)",
+      "shipping_fee": 1500,
+      "payment_method": "cash_on_delivery",
+      "payment_status": "Pending",
+      "status": "Pending",
+      "rider_id": null,
+      "order_notes": "Please bring exact change for 50,000 RFW",
+      "created_at": "2026-09-10T09:10:00Z",
+      "items": [
+        {
+          "id": 2,
+          "order_id": 1002,
+          "product_id": 3,
+          "product_name": "Magnetic Wireless Power Bank 10,000mAh",
+          "image": "wireless-power-bank-1.jpeg",
+          "color": "Titanium Grey",
+          "size": "10000mAh",
+          "quantity": 1,
+          "price": 28000
+        },
+        {
+          "id": 3,
+          "order_id": 1002,
+          "product_id": 7,
+          "product_name": "LCD Digital Drawing & Writing Tablet",
+          "image": "kids-drawing-tablet-1.jpeg",
+          "color": "Neon Blue",
+          "size": "10 Inch",
+          "quantity": 1,
+          "price": 13500
+        }
+      ]
+    },
+    {
+      "id": 1003,
+      "order_number": "ORD-7819",
+      "user_id": 4,
+      "customer_name": "Steven Mwizerwa",
+      "customer_email": "steven@gmail.com",
+      "customer_phone": "0788990011",
+      "total_amount": 24000,
+      "shipping_province": "Kigali City",
+      "shipping_district": "Nyarugenge",
+      "shipping_sector": "Kiyovu",
+      "shipping_cell": "Inyarurembo",
+      "shipping_village": "Rugenge",
+      "shipping_gate": "KN 3 Rd",
+      "shipping_address": "Kigali City, Nyarugenge, Kiyovu, KN 3 Rd",
+      "shipping_method": "Standard Delivery (Kigali)",
+      "shipping_fee": 1500,
+      "payment_method": "mtn_momo",
+      "payment_status": "Paid",
+      "status": "Delivered",
+      "rider_id": 3,
+      "rider_name": "Eric Mugisha",
+      "rider_phone": "0785112233",
+      "created_at": "2026-09-08T11:00:00Z",
+      "items": [
+        {
+          "id": 4,
+          "order_id": 1003,
+          "product_id": 6,
+          "product_name": "Louis Vuitton Monogram Chain Bracelet",
+          "image": "louis-bracelet-2.jpeg",
+          "color": "Silver Monogram",
+          "size": "21cm",
+          "quantity": 1,
+          "price": 22500
+        }
+      ]
+    }
+  ],
+  "coupons": [
+    {
+      "id": 1,
+      "code": "ZORA10",
+      "discount_type": "percentage",
+      "discount_value": 10,
+      "min_spend": 15000,
+      "expiry_date": "2026-12-31",
+      "usage_limit": 500,
+      "used_count": 42,
+      "is_active": true
+    },
+    {
+      "id": 2,
+      "code": "WELCOME5K",
+      "discount_type": "fixed",
+      "discount_value": 5000,
+      "min_spend": 30000,
+      "expiry_date": "2026-12-31",
+      "usage_limit": 200,
+      "used_count": 67,
+      "is_active": true
+    },
+    {
+      "id": 3,
+      "code": "KIGALIFAST",
+      "discount_type": "percentage",
+      "discount_value": 15,
+      "min_spend": 20000,
+      "expiry_date": "2026-10-31",
+      "usage_limit": 100,
+      "used_count": 19,
+      "is_active": true
+    }
+  ],
+  "deliveryMethods": [
+    {
+      "id": 1,
+      "name": "Standard Delivery (Kigali)",
+      "price": 1500,
+      "estimated_time": "2-4 Hours",
+      "description": "Fast doorstep delivery within Kigali city.",
+      "is_active": true
+    },
+    {
+      "id": 2,
+      "name": "Express VIP Delivery (Kigali)",
+      "price": 3000,
+      "estimated_time": "45-90 Minutes",
+      "description": "Priority dispatch by dedicated moto rider.",
+      "is_active": true
+    },
+    {
+      "id": 3,
+      "name": "Provincial Delivery (Bus Agency)",
+      "price": 4000,
+      "estimated_time": "24-48 Hours",
+      "description": "Shipped to your nearest district bus agency (Horizon, Volcano, etc.).",
+      "is_active": true
+    },
+    {
+      "id": 4,
+      "name": "Store Pickup (Kigali City Center)",
+      "price": 0,
+      "estimated_time": "Ready in 30 Mins",
+      "description": "Pick up for free at our central Kigali hub.",
+      "is_active": true
+    }
+  ],
+  "users": [
+    {
+      "id": 1,
+      "first_name": "Zora",
+      "last_name": "Administrator",
+      "email": "admin@zora.rw",
+      "phone": "+250788123456",
+      "role": "admin",
+      "created_at": "2026-01-01T00:00:00Z"
+    },
+    {
+      "id": 2,
+      "first_name": "Jean",
+      "last_name": "Store Manager",
+      "email": "manager@zora.rw",
+      "phone": "+250788234567",
+      "role": "store_manager",
+      "created_at": "2026-02-01T00:00:00Z"
+    },
+    {
+      "id": 3,
+      "first_name": "Eric",
+      "last_name": "Mugisha",
+      "email": "rider@zora.rw",
+      "phone": "+250785112233",
+      "role": "rider",
+      "created_at": "2026-03-01T00:00:00Z"
+    },
+    {
+      "id": 4,
+      "first_name": "Steven",
+      "last_name": "Customer",
+      "email": "customer@zora.rw",
+      "phone": "+250788990011",
+      "role": "user",
+      "created_at": "2026-04-01T00:00:00Z"
+    }
+  ],
+  "riders": [
+    {
+      "id": 3,
+      "first_name": "Eric",
+      "last_name": "Mugisha",
+      "email": "rider@zora.rw",
+      "phone": "0785112233",
+      "created_at": "2026-03-01T00:00:00Z",
+      "active_deliveries": 2
+    },
+    {
+      "id": 5,
+      "first_name": "Patrick",
+      "last_name": "Habimana",
+      "email": "patrick.rider@zora.rw",
+      "phone": "0789445566",
+      "created_at": "2026-04-10T00:00:00Z",
+      "active_deliveries": 1
+    }
+  ],
+  "settings": {
+    "store_name": "Zora Online Shopping",
+    "store_order_status": "enable",
+    "store_order_message": "Orders are currently disabled for store maintenance.",
+    "support_phone": "+250785242513",
+    "support_email": "zorarwanda@gmail.com",
+    "store_address": "Kigali, Rwanda",
+    "currency": "RFW",
+    "site_font_family": "'DM Sans', sans-serif",
+    "free_shipping_threshold": 60000
+  }
+}
