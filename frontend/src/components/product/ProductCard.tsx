@@ -1,0 +1,143 @@
+'use client';
+
+import React from 'react';
+import Link from 'next/link';
+import { Product } from '@/types';
+import { useWishlist } from '@/context/WishlistContext';
+import { useCart } from '@/context/CartContext';
+import { useLanguage } from '@/context/LanguageContext';
+
+interface ProductCardProps {
+  product: Product;
+  storeOrderStatus?: 'enable' | 'disable';
+  storeOrderMessage?: string;
+}
+
+export function ProductCard({
+  product,
+  storeOrderStatus = 'enable',
+  storeOrderMessage = 'Orders Disabled'
+}: ProductCardProps) {
+  const { isWishlisted, toggleWishlist } = useWishlist();
+  const { addToCart } = useCart();
+  const { t } = useLanguage();
+
+  const isFav = isWishlisted(product.id);
+  const isOutOfStock = product.stock <= 0;
+  const isOrderingDisabled = storeOrderStatus === 'disable';
+  const isBtnDisabled = isOutOfStock || isOrderingDisabled;
+
+  const btnText = isOrderingDisabled
+    ? storeOrderMessage
+    : isOutOfStock
+    ? t('out_of_stock')
+    : t('add_to_cart');
+
+  const handleQuickAdd = (e: React.MouseEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (isBtnDisabled) return;
+    addToCart(product, 1);
+  };
+
+  const handleWishlistClick = (e: React.MouseEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    void toggleWishlist(product.id);
+  };
+
+  const imageSrc = product.image ? `/uploads/${product.image}` : '/uploads/default_product.jpg';
+
+  return (
+    <article className="product-card h-100 shadow-sm">
+      {/* Product Image Area */}
+      <Link href={`/product/${product.id}`} className="product-card-image-link text-decoration-none">
+        <div className="product-image position-relative">
+          <img
+            src={imageSrc}
+            alt={product.name}
+            loading="lazy"
+            onError={e => {
+              if (e.currentTarget.src.endsWith('/uploads/default_product.jpg')) return;
+              e.currentTarget.src = '/uploads/default_product.jpg';
+            }}
+          />
+
+          {/* Badges */}
+          {isOutOfStock && (
+            <div className="product-badge sale bg-danger text-white position-absolute" style={{ top: '10px', left: '10px', zIndex: 2 }}>
+              {t('out_of_stock')}
+            </div>
+          )}
+          {!isOutOfStock && product.is_new && (
+            <div className="product-badge bg-success text-white position-absolute" style={{ top: '10px', left: '10px', zIndex: 2 }}>
+              NEW
+            </div>
+          )}
+
+          {/* Wishlist Heart */}
+          <button
+            type="button"
+            className={`product-wishlist ${isFav ? 'active' : ''}`}
+            onClick={handleWishlistClick}
+            aria-label={isFav ? `Remove ${product.name} from wishlist` : `Add ${product.name} to wishlist`}
+            aria-pressed={isFav}
+            style={{ zIndex: 3 }}
+          >
+            <i className="fas fa-heart"></i>
+          </button>
+        </div>
+      </Link>
+
+      {/* Product Body Area */}
+      <div className="product-body">
+        <div className="product-card-info">
+          <Link href={`/product/${product.id}`} className="text-decoration-none">
+            <div className="product-name notranslate" title={product.name}>
+              {product.name}
+            </div>
+          </Link>
+        </div>
+
+        <div className="product-card-purchase">
+          {/* Pricing */}
+          <div className="product-card-price">
+            {product.discount_price && product.discount_price > 0 ? (
+              <div className="product-price product-card-discount">
+                <span className="text-danger fw-bold" style={{ fontSize: '0.92rem' }}>
+                  {product.discount_price.toLocaleString()} RFW
+                </span>
+                <del className="text-muted ms-1" style={{ fontSize: '0.7rem' }}>
+                  {product.price.toLocaleString()} RFW
+                </del>
+              </div>
+            ) : (
+              <div className="product-price">
+                {product.price.toLocaleString()} RFW
+              </div>
+            )}
+          </div>
+
+          {/* Action Button */}
+          {isBtnDisabled ? (
+            <button
+              type="button"
+              className="btn-add-cart product-card-action"
+              disabled
+            >
+              <i className="fas fa-shopping-cart"></i> {btnText}
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={handleQuickAdd}
+              className="btn-add-cart product-card-action"
+            >
+              <i className="fas fa-shopping-cart" aria-hidden="true"></i> {btnText}
+            </button>
+          )}
+        </div>
+      </div>
+    </article>
+  );
+}

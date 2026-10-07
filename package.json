@@ -3,13 +3,14 @@
   "version": "1.0.0",
   "private": true,
   "scripts": {
-    "dev": "next dev",
-    "build": "next build",
-    "start": "next start",
-    "lint": "next lint"
+    "dev": "next dev frontend",
+    "build": "next build frontend",
+    "start": "next start frontend",
+    "lint": "next lint frontend"
   },
   "dependencies": {
     "chart.js": "^4.4.6",
+    "bcryptjs": "^2.4.3",
     "lucide-react": "^0.454.0",
     "next": "^14.2.18",
     "pg": "^8.23.0",
