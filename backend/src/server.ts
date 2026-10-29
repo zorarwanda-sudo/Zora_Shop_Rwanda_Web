@@ -1,0 +1,125 @@
+import express, { Request, Response, NextFunction } from 'express';
+import cors from 'cors';
+import cookieParser from 'cookie-parser';
+import dotenv from 'dotenv';
+import path from 'path';
+import fs from 'fs';
+
+// Routes
+import authRouter from './routes/auth';
+import productsRouter from './routes/products';
+import categoriesRouter from './routes/categories';
+import ordersRouter from './routes/orders';
+import couponsRouter from './routes/coupons';
+import deliveryMethodsRouter from './routes/deliveryMethods';
+import ridersRouter from './routes/riders';
+import locationsRouter from './routes/locations';
+import wishlistRouter from './routes/wishlist';
+import notificationsRouter from './routes/notifications';
+import uploadRouter from './routes/upload';
+import adminRouter from './routes/admin';
+import supportRouter from './routes/support';
+
+dotenv.config();
+
+if (!process.env.DATABASE_URL) {
+  throw new Error(
+    'DATABASE_URL is required. Add your Neon PostgreSQL connection string to backend/.env before starting the API.'
+  );
+}
+
+const app = express();
+const PORT = process.env.PORT || 5000;
+
+// Allowed CORS origins
+const allowedOrigins = [
+  'http://localhost:3000',
+  'http://127.0.0.1:3000',
+  'http://localhost:3001',
+  'http://127.0.0.1:3001',
+  ...(process.env.FRONTEND_URL ? process.env.FRONTEND_URL.split(',').map(s => s.trim()) : [])
+];
+
+app.use(cors({
+  origin: (origin, callback) => {
+    // allow requests with no origin (like mobile apps, curl, server-to-server)
+    if (!origin) return callback(null, true);
+    if (allowedOrigins.indexOf(origin) !== -1 || process.env.NODE_ENV !== 'production') {
+      return callback(null, true);
+    }
+    return callback(new Error(`Origin not allowed by CORS: ${origin}`));
+  },
+  credentials: true,
+  methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+  allowedHeaders: ['Content-Type', 'Authorization', 'Cookie'],
+  exposedHeaders: ['Set-Cookie'],
+}));
+
+app.use(cookieParser());
+app.use(express.json({ limit: '10mb' }));
+app.use(express.urlencoded({ extended: true, limit: '10mb' }));
+
+// Static uploads are owned and served by the API so every client (web or mobile)
+// receives the same URLs without needing the frontend project on disk.
+const uploadsDirectory = path.resolve(__dirname, '../public/uploads');
+if (!fs.existsSync(uploadsDirectory)) {
+  fs.mkdirSync(uploadsDirectory, { recursive: true });
+}
+app.use('/uploads', express.static(uploadsDirectory));
+
+// Health checks
+app.get('/', (req: Request, res: Response) => {
+  res.json({
+    status: 'success',
+    service: 'Zora Shop Rwanda API',
+    version: '1.0.0',
+    timestamp: new Date().toISOString(),
+  });
+});
+
+app.get('/health', (req: Request, res: Response) => {
+  res.json({ status: 'ok', uptime: process.uptime() });
+});
+
+app.get('/api/health', (req: Request, res: Response) => {
+  res.json({ status: 'ok', uptime: process.uptime() });
+});
+
+// API Routes
+app.use('/api/auth', authRouter);
+app.use('/api/products', productsRouter);
+app.use('/api/categories', categoriesRouter);
+app.use('/api/orders', ordersRouter);
+app.use('/api/coupons', couponsRouter);
+app.use('/api/delivery-methods', deliveryMethodsRouter);
+app.use('/api/riders', ridersRouter);
+app.use('/api/locations', locationsRouter);
+app.use('/api/wishlist', wishlistRouter);
+app.use('/api/notifications', notificationsRouter);
+app.use('/api/upload', uploadRouter);
+app.use('/api/admin', adminRouter);
+app.use('/api/support', supportRouter);
+
+// 404 handler for API routes
+app.use((req: Request, res: Response) => {
+  res.status(404).json({
+    status: 'error',
+    message: `API endpoint not found: ${req.method} ${req.originalUrl}`,
+  });
+});
+
+// Global error handler
+app.use((err: any, req: Request, res: Response, next: NextFunction) => {
+  console.error('Unhandled server error:', err);
+  res.status(err.status || 500).json({
+    status: 'error',
+    message: err.message || 'Internal server error',
+  });
+});
+
+app.listen(PORT, () => {
+  console.log(`[ZORA Backend] Server listening on http://localhost:${PORT}`);
+  console.log(`[ZORA Backend] Environment: ${process.env.NODE_ENV || 'development'}`);
+});
+
+export default app;

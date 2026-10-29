@@ -8,10 +8,30 @@ import { useLanguage } from '@/context/LanguageContext';
 export default function ContactPage() {
   const { t } = useLanguage();
   const [submitted, setSubmitted] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState('');
+  const [form, setForm] = useState({ name: '', email: '', subject: '', message: '' });
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setSubmitted(true);
+    setSubmitting(true);
+    setError('');
+    try {
+      const response = await fetch('/api/support', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(form),
+      });
+      const data = await response.json();
+      if (!response.ok || data.status !== 'success') {
+        throw new Error(data.message || 'Unable to send your message.');
+      }
+      setSubmitted(true);
+    } catch (submissionError) {
+      setError(submissionError instanceof Error ? submissionError.message : 'Unable to send your message.');
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -84,23 +104,24 @@ export default function ContactPage() {
                   <div className="row g-3 mb-3">
                     <div className="col-md-6">
                       <label className="form-label small fw-bold text-muted">{t('your_name')} *</label>
-                      <input type="text" className="form-control" required />
+                      <input type="text" className="form-control" required value={form.name} onChange={event => setForm(current => ({ ...current, name: event.target.value }))} />
                     </div>
                     <div className="col-md-6">
                       <label className="form-label small fw-bold text-muted">{t('your_email')} *</label>
-                      <input type="email" className="form-control" required />
+                      <input type="email" className="form-control" required value={form.email} onChange={event => setForm(current => ({ ...current, email: event.target.value }))} />
                     </div>
                   </div>
                   <div className="mb-3">
                     <label className="form-label small fw-bold text-muted">{t('subject')} *</label>
-                    <input type="text" className="form-control" required />
+                    <input type="text" className="form-control" required value={form.subject} onChange={event => setForm(current => ({ ...current, subject: event.target.value }))} />
                   </div>
                   <div className="mb-3">
                     <label className="form-label small fw-bold text-muted">{t('your_message')} *</label>
-                    <textarea className="form-control" rows={5} required></textarea>
+                    <textarea className="form-control" rows={5} required value={form.message} onChange={event => setForm(current => ({ ...current, message: event.target.value }))}></textarea>
                   </div>
-                  <button type="submit" className="btn btn-hero px-4 py-2 border-0 fw-bold">
-                    {t('send_message_btn')}
+                  {error && <p className="text-danger small" role="alert">{error}</p>}
+                  <button type="submit" className="btn btn-hero px-4 py-2 border-0 fw-bold" disabled={submitting}>
+                    {submitting ? 'Sending...' : t('send_message_btn')}
                   </button>
                 </form>
               )}

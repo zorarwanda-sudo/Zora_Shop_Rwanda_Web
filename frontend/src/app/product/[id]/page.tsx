@@ -6,16 +6,18 @@ import { useRouter } from 'next/navigation';
 import { Header } from '@/components/layout/Header';
 import { Footer } from '@/components/layout/Footer';
 import { ProductCard } from '@/components/product/ProductCard';
-import { Product, ProductColor } from '@/types';
+import { Product, ProductColor, ProductReview } from '@/types';
 import { useCart } from '@/context/CartContext';
 import { useWishlist } from '@/context/WishlistContext';
 import { useLanguage } from '@/context/LanguageContext';
+import { useAuth } from '@/context/AuthContext';
 
 export default function ProductDetailPage({ params }: { params: { id: string } }) {
   const router = useRouter();
   const { addToCart } = useCart();
   const { isWishlisted, toggleWishlist } = useWishlist();
   const { t } = useLanguage();
+  const { user } = useAuth();
 
   const [product, setProduct] = useState<Product | null>(null);
   const [relatedProducts, setRelatedProducts] = useState<Product[]>([]);
@@ -26,6 +28,11 @@ export default function ProductDetailPage({ params }: { params: { id: string } }
   const [activeTab, setActiveTab] = useState<'desc' | 'reviews'>('desc');
   const [loading, setLoading] = useState(true);
   const [addedToast, setAddedToast] = useState(false);
+  const [reviews, setReviews] = useState<ProductReview[]>([]);
+  const [reviewRating, setReviewRating] = useState(5);
+  const [reviewComment, setReviewComment] = useState('');
+  const [reviewError, setReviewError] = useState('');
+  const [reviewSubmitting, setReviewSubmitting] = useState(false);
 
   useEffect(() => {
     setLoading(true);
@@ -61,7 +68,40 @@ export default function ProductDetailPage({ params }: { params: { id: string } }
       })
       .catch(() => {})
       .finally(() => setLoading(false));
+
+    fetch(`/api/products/${params.id}/reviews`)
+      .then(response => response.json())
+      .then(data => {
+        if (data.status === 'success' && Array.isArray(data.reviews)) setReviews(data.reviews);
+      })
+      .catch(() => {});
   }, [params.id]);
+
+  const submitReview = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setReviewError('');
+    if (!user) {
+      setReviewError('Please sign in to leave a review.');
+      return;
+    }
+    setReviewSubmitting(true);
+    try {
+      const response = await fetch(`/api/products/${params.id}/reviews`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ rating: reviewRating, comment: reviewComment }),
+      });
+      const data = await response.json();
+      if (!response.ok || data.status !== 'success') throw new Error(data.message || 'Unable to submit your review.');
+      setReviews(current => [data.review, ...current]);
+      setProduct(current => current ? { ...current, rating: data.rating, review_count: (current.review_count || 0) + 1 } : current);
+      setReviewComment('');
+    } catch (error) {
+      setReviewError(error instanceof Error ? error.message : 'Unable to submit your review.');
+    } finally {
+      setReviewSubmitting(false);
+    }
+  };
 
   if (loading) {
     return (
@@ -530,17 +570,29 @@ export default function ProductDetailPage({ params }: { params: { id: string } }
             )}
 
             {activeTab === 'reviews' && (
-              <div
-                className="p-4 rounded-3"
-                style={{
-                  background: 'var(--card)',
-                  border: '1px solid var(--border)',
-                  lineHeight: 1.8,
-                  fontSize: '0.95rem',
-                  color: 'var(--text)'
-                }}
-              >
-                <p className="text-muted mb-0">No reviews yet for this product.</p>
+              <div className="p-4 rounded-3" style={{ background: 'var(--card)', border: '1px solid var(--border)', lineHeight: 1.8, fontSize: '0.95rem', color: 'var(--text)' }}>
+                <form onSubmit={submitReview} className="mb-4 pb-4 border-bottom">
+                  <h6 className="fw-bold">Leave a review</h6>
+                  <div className="mb-2" aria-label="Your rating">
+                    {[1, 2, 3, 4, 5].map(star => (
+                      <button key={star} type="button" onClick={() => setReviewRating(star)} className="btn btn-sm p-1 border-0 bg-transparent" aria-label={`${star} star${star === 1 ? '' : 's'}`}>
+                        <i className={`fas fa-star ${star <= reviewRating ? 'text-warning' : 'text-muted'}`}></i>
+                      </button>
+                    ))}
+                  </div>
+                  <textarea className="form-control mb-2" rows={3} maxLength={2000} value={reviewComment} onChange={event => setReviewComment(event.target.value)} placeholder={user ? 'Share your experience (optional)' : 'Sign in to leave a review'} disabled={!user || reviewSubmitting} />
+                  {reviewError && <p className="small text-danger mb-2" role="alert">{reviewError}</p>}
+                  <button type="submit" className="btn btn-primary btn-sm" disabled={!user || reviewSubmitting}>{reviewSubmitting ? 'Submitting...' : 'Submit review'}</button>
+                </form>
+                {reviews.length === 0 ? <p className="text-muted mb-0">No reviews yet for this product.</p> : (
+                  <div className="d-grid gap-3">
+                    {reviews.map(review => <article key={review.id}>
+                      <div className="d-flex justify-content-between gap-3"><strong>{review.user_name}</strong><small className="text-muted">{new Date(review.created_at).toLocaleDateString()}</small></div>
+                      <div>{[1, 2, 3, 4, 5].map(star => <i key={star} className={`fas fa-star small ${star <= review.rating ? 'text-warning' : 'text-muted'}`}></i>)}</div>
+                      {review.comment && <p className="mb-0">{review.comment}</p>}
+                    </article>)}
+                  </div>
+                )}
               </div>
             )}
           </div>

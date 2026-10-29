@@ -1,25 +1,52 @@
 # Zora Online Shopping
 
-Zora is a Next.js storefront and store-management application for Rwanda. The
-storefront design and responsive mobile navigation live in `frontend/src/app`
-and `frontend/src/components`. Server-side data access and PostgreSQL
-integration live in `backend`; the Next.js API route handlers in
-`frontend/src/app/api` use those modules.
+Full-stack e-commerce application for Rwanda, neatly split into independent `frontend` and `backend` folders.
 
-## Run locally
+## Architecture
 
-1. Install dependencies with `npm install`.
-2. Copy `frontend/.env.example` to `frontend/.env.local`.
-3. Add your Neon connection string as `DATABASE_URL` in `frontend/.env.local`.
-4. Run `backend/schema.sql` in the Neon SQL Editor to create the app's tables.
-5. Start the app with `npm run dev`.
+- **`frontend/`**: Next.js 14 client application (React 18, Tailwind/Vanilla CSS, Lucide Icons, Chart.js) running on port `3000`.
+- **`backend/`**: Standalone Express & TypeScript REST API (PostgreSQL/Neon integration, session management, file uploads) running on port `5000`.
 
-Use `/api/admin/db-status` to check the database connection. If `DATABASE_URL`
-is not configured, the app uses its local JSON demo data; once a PostgreSQL
-connection is configured, database failures are returned instead of silently
-switching writes to the local file. See [backend/README.md](./backend/README.md)
-for the backend layout and Neon setup notes.
+## Quick Start
 
-Never commit `frontend/.env.local` or share your Neon connection string; it
-contains database credentials. The schema creates empty tables; it does not
-import customer or order data from the supplied MySQL dump.
+### 1. Install All Dependencies
+
+```bash
+npm install
+```
+*(Installs dependencies across both root, frontend, and backend workspaces).*
+
+### 2. Configure Environment Variables
+
+**Backend (`backend/.env`):**
+```bash
+cd backend
+cp .env.example .env
+```
+Add your Neon PostgreSQL connection string to `DATABASE_URL` (optional; falls back to local JSON data if unset).
+
+**Frontend (`frontend/.env.local`):**
+```bash
+cd frontend
+cp .env.example .env.local
+```
+Points to `BACKEND_URL=http://localhost:5000`.
+
+### 3. Run Locally
+
+You can run both services together from the root, or run each independently:
+
+**Run Both Concurrently (Recommended):**
+```bash
+npm run dev
+```
+
+**Run Separately:**
+- Backend only: `npm run dev:backend` (or `cd backend && npm run dev`)
+- Frontend only: `npm run dev:frontend` (or `cd frontend && npm run dev`)
+
+## Accessing the Apps
+
+- **Storefront (Frontend)**: [http://localhost:3000](http://localhost:3000)
+- **API Server (Backend)**: [http://localhost:5000](http://localhost:5000)
+- **API Health Check**: [http://localhost:5000/health](http://localhost:5000/health)

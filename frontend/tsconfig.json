@@ -18,16 +18,14 @@
       }
     ],
     "paths": {
-      "@/*": ["./src/*"],
-      "@backend/*": ["../backend/*"]
+      "@/*": ["./src/*"]
     }
   },
   "include": [
     "next-env.d.ts",
     "**/*.ts",
     "**/*.tsx",
-    ".next/types/**/*.ts",
-    "../backend/**/*.ts"
+    ".next/types/**/*.ts"
   ],
-  "exclude": ["../node_modules", "../legacy-php"]
+  "exclude": ["node_modules"]
 }

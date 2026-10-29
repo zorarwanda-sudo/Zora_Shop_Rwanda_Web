@@ -1,28 +1,44 @@
-# Backend
+# Zora Shop Backend (Standalone Express & PostgreSQL)
 
-Server-side database and data-access code for Zora lives in this folder:
+Standalone REST API backend for Zora Shop Rwanda, powered by Express, TypeScript, and Neon PostgreSQL. It can run and deploy without the website folder, making it suitable for both the Next.js site and a mobile app.
 
-- `postgres.ts` manages the PostgreSQL connection pool used with Neon.
-- `postgres-db.ts` contains PostgreSQL queries.
-- `auth.ts` hashes and verifies passwords stored for staff accounts.
-- `db.ts` contains the store data-access functions used by API routes.
-- `cache.ts` contains server-side response caching.
+## Features
+- **RESTful Endpoints**: Dedicated routes for `/api/auth`, `/api/products`, `/api/categories`, `/api/orders`, `/api/coupons`, `/api/delivery-methods`, `/api/riders`, `/api/locations`, `/api/wishlist`, `/api/notifications`, `/api/upload`, and `/api/admin`.
+- **Authentication**: Session cookie management and password hashing with `bcryptjs`.
+- **Database Access**: Neon PostgreSQL pool with query helpers. A `DATABASE_URL` connection string is required; this API does not use a local database fallback.
+- **Uploads**: Multer disk storage for product image uploads.
 
-Next.js route handlers remain in `frontend/src/app/api` as the HTTP boundary
-and import the backend modules using `@backend/*`. Do not import these modules
-into browser/client components.
+## API clients
 
-## Connect Neon
+- **Web frontend**: use the root-relative `/api/*` and `/uploads/*` URLs. `frontend/next.config.mjs` proxies them to this service.
+- **Mobile app**: call the API directly, for example `https://api.example.com/api/products`, and use the returned `/uploads/...` paths with the same API host.
 
-1. Copy `frontend/.env.example` to `frontend/.env.local`.
-2. In Neon, copy the connection string for your database (the pooled connection
-   string is suitable for this `pg` connection pool).
-3. Put it in `frontend/.env.local` as `DATABASE_URL`, preserving
-   `sslmode=require`.
-4. Run `backend/schema.sql` in the Neon SQL Editor to create the app's tables.
-5. Restart the Next.js development server and check `/api/admin/db-status`.
+For production browser clients, set `FRONTEND_URL` to a comma-separated list of permitted website origins. Native mobile clients do not send an `Origin` header and are supported directly.
 
-Keep `frontend/.env.local` private and never commit your Neon credentials.
-Without a configured `DATABASE_URL`, local development uses the existing JSON
-demo data. `schema.sql` creates an empty PostgreSQL schema and does not import
-the records or customer details from the supplied MySQL dump.
+## Running Backend Independently
+
+```bash
+cd backend
+npm install
+npm run dev
+```
+
+The server runs by default at `http://localhost:5000`.
+
+## Database migration helper
+
+`backend/scripts/convert_to_postgres.js` converts the included legacy MySQL dump into a PostgreSQL setup file. Run it from this folder with:
+
+```bash
+npm run db:convert
+```
+
+It writes `data/postgres_setup.sql`. Review that generated SQL before running it in Neon.
+
+## Configuration
+
+Copy `.env.example` to `.env`:
+```bash
+cp .env.example .env
+```
+Set `DATABASE_URL` to your Neon PostgreSQL connection string.
