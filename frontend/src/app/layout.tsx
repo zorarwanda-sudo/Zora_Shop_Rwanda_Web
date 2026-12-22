@@ -27,7 +27,7 @@ export default function RootLayout({
   children: React.ReactNode;
 }) {
   return (
-    <html lang="en">
+    <html lang="en" suppressHydrationWarning>
       <head>
         <link rel="preconnect" href="https://fonts.googleapis.com" />
         <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
@@ -81,7 +81,8 @@ export default function RootLayout({
           }}
         />
       </head>
-      <body className="page-fade-up">
+      {/* Browser extensions such as Grammarly may inject attributes before React hydrates. */}
+      <body className="page-fade-up" suppressHydrationWarning>
         <Providers>
           <SplashScreen />
           {children}

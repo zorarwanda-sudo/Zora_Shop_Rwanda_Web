@@ -5,9 +5,9 @@
   --card: #ffffff;
   --border: #e9ecef;
   --accent: #2563eb;
-  --accent2: #1645c7;
+  --accent2: #1645c7da;
   --accent3: #dbeafe;
-  --primary: #012a5e;
+  --primary: #2563eb;
   --text: #012a5e;
   --text2: #495057;
   --text3: #868e96;
@@ -19,20 +19,6 @@
 
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 
-/* Global Container Width - Standard 1440px matching Legacy Design */
-.container { 
-  max-width: 1440px !important; 
-  padding-left: 15px !important; 
-  padding-right: 15px !important; 
-} 
-@media (max-width: 768px) { 
-  .container { 
-    max-width: 100% !important; 
-    padding-left: 10px !important; 
-    padding-right: 10px !important; 
-  } 
-}
-
 body {
   font-family: 'DM Sans', sans-serif;
   background: var(--bg);
@@ -41,8 +27,51 @@ body {
   overflow-x: hidden;
 }
 
+/* The legacy storefront uses a full-width canvas with a small content gutter. */
+.container,
+.container-fluid {
+  width: 100% !important;
+  max-width: none !important;
+  padding-left: 15px !important;
+  padding-right: 15px !important;
+}
+
+@media (max-width: 576px) {
+  .container,
+  .container-fluid {
+    padding-left: 10px !important;
+    padding-right: 10px !important;
+  }
+}
+
+.product-card .btn-add-cart {
+  background: #4d70d7;
+  border: 0;
+  border-radius: 7px;
+  color: #fff;
+  min-height: 37px;
+  width: 100%;
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.2px;
+}
+
+.product-card .btn-add-cart:hover {
+  background: #3860cd;
+}
+
+.load-more-btn,
+button[class*="load-more"],
+a[class*="load-more"] {
+  background: #4d70d7;
+  border: 0;
+  border-radius: 50px;
+  color: #fff;
+  font-weight: 700;
+}
+
 body.page-fade-up {
-  padding-top: 75px; /* Accounts for fixed header on public site */
+  padding-top: 0;
 }
 
 /* ===== SCROLLBAR ===== */
@@ -60,7 +89,7 @@ body.page-fade-up {
   backdrop-filter: blur(10px);
   border-bottom: 1px solid var(--border);
   box-shadow: 0 4px 12px rgba(0,0,0,0.05);
-  padding: 0.75rem 0;
+  padding: 0.62rem 0;
   position: sticky;
   top: 0;
   z-index: 1000;
@@ -115,12 +144,48 @@ body.page-fade-up {
   color: var(--text);
   padding: 0.4rem 1rem;
   font-size: 0.85rem;
-  width: 245px;
+  width: 275px;
   outline: none;
   transition: border-color 0.2s;
 }
 .search-bar:focus { border-color: var(--accent); }
 .search-bar::placeholder { color: var(--text3); }
+
+.nav-search-box {
+  width: 275px;
+  height: 36px;
+  display: flex;
+  align-items: center;
+  background: #f1f3f5;
+  border: 1px solid #e2e8f0;
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.nav-search-box .search-bar {
+  flex: 1;
+  width: auto;
+  min-width: 0;
+  padding: 0.4rem 0.85rem 0.4rem 1rem;
+}
+
+.nav-search-submit {
+  width: 34px;
+  height: 34px;
+  margin-right: 2px;
+  flex: 0 0 34px;
+  border: 0;
+  border-radius: 50%;
+  background: #2563eb;
+  color: #fff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  font-size: 0.78rem;
+}
+
+.nav-search-submit:hover { background: #1d4ed8; }
 
 /* ===== HERO SECTION (LEGACY REPLICA) ===== */
 .hero, .hero-section {
@@ -1014,6 +1079,42 @@ body.page-fade-up {
   transition: border-color 0.2s;
   font-family: 'DM Sans', sans-serif;
 }
+
+/* Login/register modal matching the legacy storefront capture. */
+.modal-overlay {
+  background: rgba(15, 23, 42, 0.72);
+  backdrop-filter: blur(7px);
+}
+.modal-box {
+  background: #f8fafc;
+  border: 0;
+  border-radius: 17px;
+  max-width: 440px;
+  padding: 2.55rem 2.55rem 2.6rem;
+  box-shadow: 0 22px 60px rgba(15, 23, 42, 0.32);
+}
+.modal-title {
+  color: #012a5e;
+  font-family: 'DM Sans', sans-serif;
+  font-size: 1.5rem;
+  font-weight: 800;
+}
+.modal-tabs { margin-top: 1.35rem; margin-bottom: 1.55rem; }
+.modal-tab-btn { padding: 0.75rem 1.5rem; font-weight: 500; }
+.modal-tab-btn.active { color: #1d4ed8; border-bottom-color: #2563eb; }
+.form-label-custom { font-size: 0.72rem; letter-spacing: 1px; color: #64748b; }
+.form-input {
+  background: #f1f3f5;
+  border-color: #e2e8f0;
+  border-radius: 9px;
+  min-height: 45px;
+}
+.btn-primary-full { background: #4d70d7; min-height: 49px; margin-top: 1rem; }
+.btn-primary-full:hover { background: #3860cd; }
+.auth-forgot-link { color: #2563eb; font-size: 0.76rem; text-decoration: none; margin-bottom: 0.4rem; }
+.auth-password-wrap { position: relative; }
+.auth-password-wrap .form-input { padding-right: 2.7rem; width: 100%; }
+.auth-password-toggle { position: absolute; right: 0.8rem; top: 50%; transform: translateY(-50%); border: 0; background: transparent; color: #64748b; }
 .form-input:focus { border-color: var(--accent); }
 .form-input::placeholder { color: var(--text3); }
 
@@ -1748,6 +1849,289 @@ img[src*="Logo.png"] {
   color: var(--text);
   --bs-table-bg: transparent;
   --bs-table-color: var(--text);
+}
+
+/* Final desktop storefront layout overrides. Keep these last so responsive legacy rules
+   cannot expand the banner or replace the target card grid. */
+@media (min-width: 992px) {
+  body.page-fade-up { padding-top: 0 !important; }
+  .hero, .hero-section {
+    min-height: 238px !important;
+    max-height: 238px !important;
+    height: 238px !important;
+    padding: 0 !important;
+    border-radius: 0 0 20px 20px !important;
+  }
+  .hero-title { display: none !important; }
+  .hero-content { min-height: 238px !important; padding-left: 2rem !important; align-items: center !important; }
+  .hero .hero-buttons-wrap { margin-top: 0 !important; padding-top: 0 !important; }
+  section:has(.new-arrivals-track) { padding-top: 3.5rem !important; background: #fff !important; }
+  section:has(.new-arrivals-track) .section-title {
+    font-family: 'DM Sans', sans-serif !important;
+    font-size: 2.65rem !important;
+    font-weight: 800 !important;
+    color: #012a5e !important;
+  }
+  .new-arrivals-track {
+    display: grid !important;
+    grid-template-columns: repeat(5, minmax(0, 1fr)) !important;
+    gap: 16px !important;
+    overflow: visible !important;
+  }
+  .new-arrival-item { min-width: 0 !important; }
+}
+
+/* Align the storefront shell and home sections with the PHP reference. */
+body.page-fade-up:has(> header.fixed-top) {
+  padding-top: 72px !important;
+}
+
+header.fixed-top .navbar-main {
+  display: flex;
+  align-items: center;
+  min-height: 72px;
+}
+
+.home-hero-container {
+  margin: 0 !important;
+  padding-right: 0 !important;
+  padding-left: 0 !important;
+}
+
+.home-hero-container .hero {
+  width: calc(100% - 20px) !important;
+  height: 280px !important;
+  min-height: 280px !important;
+  max-height: none !important;
+  margin: 20px auto !important;
+  padding: 0 !important;
+  border-radius: 20px !important;
+  background-image:
+    linear-gradient(90deg, rgba(8, 12, 22, 0.88) 0%, rgba(15, 23, 42, 0.48) 50%, rgba(15, 23, 42, 0.12) 100%),
+    url('/uploads/hero_background_image.webp') !important;
+  background-position: center right !important;
+}
+
+.home-hero-container .hero > .container-fluid {
+  min-height: 190px;
+  padding-right: 12px !important;
+  padding-left: 12px !important;
+}
+
+.home-hero-container .hero-title {
+  display: block !important;
+}
+
+.home-arrivals {
+  padding-top: 3rem !important;
+  padding-bottom: 3rem !important;
+  background: var(--bg2) !important;
+}
+
+.home-arrivals .new-arrivals-controls {
+  display: none !important;
+}
+
+.home-arrivals .new-arrivals-track {
+  display: grid !important;
+  grid-template-columns: repeat(1, minmax(0, 1fr)) !important;
+  gap: 16px !important;
+  overflow: visible !important;
+  padding: 0 !important;
+  scroll-snap-type: none !important;
+}
+
+.home-arrivals .new-arrival-item {
+  min-width: 0 !important;
+  width: auto !important;
+  flex: none !important;
+}
+
+@media (min-width: 576px) {
+  .home-arrivals .new-arrivals-track {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  }
+}
+
+@media (min-width: 768px) {
+  .home-hero-container .hero > .container-fluid {
+    padding-right: 15px !important;
+    padding-left: 15px !important;
+  }
+}
+
+@media (max-width: 767.98px) {
+  .home-hero-container .hero .hero-content.text-start {
+    align-items: stretch !important;
+    padding-right: 8px !important;
+    padding-left: 8px !important;
+  }
+
+  .home-hero-container .hero .hero-title.text-start {
+    margin-bottom: 24px !important;
+    font-size: 24px !important;
+    line-height: 1.2 !important;
+  }
+
+  .home-hero-container .hero .hero-title.text-start span {
+    font-size: 24px !important;
+    line-height: 1.2 !important;
+  }
+
+  .home-hero-container .hero .hero-buttons-wrap.justify-content-start {
+    margin: 0 !important;
+    padding-top: 0 !important;
+  }
+}
+
+@media (min-width: 768px) {
+  .home-arrivals .new-arrivals-track {
+    grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+  }
+}
+
+@media (min-width: 992px) {
+  .home-arrivals .new-arrivals-track {
+    grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
+  }
+}
+
+@media (min-width: 1100px) {
+  .home-arrivals .new-arrivals-track {
+    grid-template-columns: repeat(5, minmax(0, 1fr)) !important;
+  }
+}
+
+/* Legacy storefront desktop composition: compact banner and five-card arrival row. */
+@media (min-width: 992px) {
+  .navbar-main .container {
+    max-width: 1400px;
+  }
+
+  .navbar-main .nav-brand img {
+    height: 40px !important;
+  }
+
+  .hero, .hero-section {
+    min-height: 115px;
+    max-height: 115px;
+    padding: 0.5rem 0;
+    border-radius: 0 0 20px 20px;
+    background-position: center;
+  }
+
+  .hero-title {
+    display: none;
+  }
+
+  .hero-content {
+    display: flex;
+    align-items: center;
+    min-height: 100px;
+    padding-left: 1rem;
+  }
+
+  .hero-buttons-wrap {
+    margin-top: 0 !important;
+    padding-top: 0 !important;
+  }
+
+  .btn-hero,
+  .btn-hero-outline {
+    min-width: 183px;
+    min-height: 48px;
+    font-size: 0.82rem;
+  }
+
+  .hero .hero-buttons-wrap {
+    display: flex !important;
+    align-items: center;
+    gap: 1rem !important;
+    margin-bottom: 0 !important;
+  }
+
+  .hero .hero-buttons-wrap .btn-hero,
+  .hero .hero-buttons-wrap .btn-hero-outline {
+    background: rgba(29, 78, 216, 0.92);
+    border: 0;
+    box-shadow: none;
+  }
+
+  .hero .hero-buttons-wrap .btn-hero-outline:hover,
+  .hero .hero-buttons-wrap .btn-hero:hover {
+    background: #2563eb;
+    transform: translateY(-1px);
+  }
+
+  .hero-visual {
+    transform: scale(0.72);
+    transform-origin: center right;
+  }
+
+  .new-arrivals-track {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 16px;
+    overflow: visible;
+  }
+
+  .new-arrival-item {
+    min-width: 0;
+  }
+
+  .new-arrivals-track .product-card {
+    border-radius: 12px;
+    border-color: #e5e7eb;
+    box-shadow: 0 2px 8px rgba(15, 23, 42, 0.08);
+  }
+
+  .new-arrivals-track .product-image {
+    aspect-ratio: 1 / 1.08 !important;
+    background: #f8fafc;
+  }
+
+  .new-arrivals-track .product-body {
+    padding: 0.75rem 0.8rem;
+  }
+
+  .new-arrivals-track .product-wishlist {
+    top: 10px;
+    right: 10px;
+    width: 30px;
+    height: 30px;
+    background: rgba(51, 65, 85, 0.82);
+    color: #fff;
+    border: 0;
+  }
+
+  .new-arrivals-track .product-name {
+    font-size: 0.85rem;
+  }
+
+  section:has(.new-arrivals-track) {
+    background: #fff !important;
+    padding-top: 3.1rem !important;
+    padding-bottom: 3.3rem !important;
+  }
+
+  section:has(.new-arrivals-track) .container {
+    max-width: 1400px;
+  }
+
+  section:has(.new-arrivals-track) .section-eyebrow {
+    color: #2563eb;
+    font-size: 0.68rem;
+    letter-spacing: 3px;
+    font-weight: 700;
+  }
+}
+
+.new-arrivals-track + * .section-title,
+section:has(.new-arrivals-track) .section-title {
+  color: #012a5e;
+  font-size: clamp(2rem, 3.2vw, 2.75rem);
+  font-weight: 800;
+  letter-spacing: -0.5px;
 }
 [data-theme="dark"] .table td,
 [data-theme="dark"] .table th {
@@ -3927,4 +4311,33 @@ img { max-width: 100%; }
   body.page-fade-up {
     padding-top: 0 !important;
   }
+}
+
+/* Target storefront viewport: keep these rules last to win over older responsive rules. */
+@media (min-width: 992px) {
+  body.page-fade-up { padding-top: 0 !important; }
+  .hero, .hero-section {
+    min-height: 238px !important;
+    max-height: 238px !important;
+    height: 238px !important;
+    padding: 0 !important;
+    border-radius: 0 0 20px 20px !important;
+  }
+  .hero-title { display: none !important; }
+  .hero-content { min-height: 238px !important; padding-left: 2rem !important; align-items: center !important; }
+  .hero .hero-buttons-wrap { margin-top: 0 !important; padding-top: 0 !important; }
+  section:has(.new-arrivals-track) { padding-top: 3.5rem !important; background: #fff !important; }
+  section:has(.new-arrivals-track) .section-title {
+    font-family: 'DM Sans', sans-serif !important;
+    font-size: 2.65rem !important;
+    font-weight: 800 !important;
+    color: #012a5e !important;
+  }
+  .new-arrivals-track {
+    display: grid !important;
+    grid-template-columns: repeat(5, minmax(0, 1fr)) !important;
+    gap: 16px !important;
+    overflow: visible !important;
+  }
+  .new-arrival-item { min-width: 0 !important; }
 }

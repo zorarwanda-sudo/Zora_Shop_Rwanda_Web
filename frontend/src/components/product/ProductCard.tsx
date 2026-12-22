@@ -13,6 +13,14 @@ interface ProductCardProps {
   storeOrderMessage?: string;
 }
 
+function uploadUrl(image?: string | null) {
+  if (!image) return '/uploads/default_product.jpg';
+  const value = image.trim();
+  if (!value) return '/uploads/default_product.jpg';
+  if (/^(https?:)?\/\//i.test(value)) return value;
+  return `/uploads/${value.replace(/^\/?uploads\//i, '').replace(/^\/+/, '')}`;
+}
+
 export function ProductCard({
   product,
   storeOrderStatus = 'enable',
@@ -46,7 +54,7 @@ export function ProductCard({
     void toggleWishlist(product.id);
   };
 
-  const imageSrc = product.image ? `/uploads/${product.image}` : '/uploads/default_product.jpg';
+  const imageSrc = uploadUrl(product.image);
 
   return (
     <article className="product-card h-100 shadow-sm">

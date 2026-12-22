@@ -205,16 +205,16 @@ export function Header() {
               {/* Desktop Nav Links */}
               <div className="d-none d-md-flex align-items-center gap-1">
                 <Link href="/" className={`nav-link-custom ${pathname === '/' ? 'active' : ''}`}>
-                  HOME
+                  Home
                 </Link>
                 <Link href="/shop" className={`nav-link-custom ${pathname.startsWith('/shop') ? 'active' : ''}`}>
-                  PRODUCTS
+                  Products
                 </Link>
                 <Link href="/about" className={`nav-link-custom ${pathname === '/about' ? 'active' : ''}`}>
-                  ABOUT
+                  About
                 </Link>
                 <Link href="/contact" className={`nav-link-custom ${pathname === '/contact' ? 'active' : ''}`}>
-                  CONTACT
+                  Contact
                 </Link>
               </div>
 
@@ -236,6 +236,9 @@ export function Header() {
                     onChange={e => setSearchQuery(e.target.value)}
                     autoComplete="off"
                   />
+                  <button type="submit" className="nav-search-submit" aria-label="Search">
+                    <i className="fas fa-search"></i>
+                  </button>
                   {showSuggestions && suggestions.length > 0 && (
                     <div className="zora-search-suggestions shadow-lg">
                       {suggestions.map(item => (

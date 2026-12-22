@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
+import Link from 'next/link';
 import { useAuth } from '@/context/AuthContext';
 
 interface AuthModalProps {
@@ -13,6 +14,7 @@ export function AuthModal({ isOpen, onClose }: AuthModalProps) {
   const [activeTab, setActiveTab] = useState<'login' | 'register'>('login');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [firstName, setFirstName] = useState('');
   const [lastName, setLastName] = useState('');
   const [error, setError] = useState('');
@@ -87,7 +89,7 @@ export function AuthModal({ isOpen, onClose }: AuthModalProps) {
               setActiveTab('login');
             }}
           >
-            Sign In
+            Login
           </button>
           <button
             type="button"
@@ -110,10 +112,13 @@ export function AuthModal({ isOpen, onClose }: AuthModalProps) {
                 type="email"
                 value={email}
                 onChange={e => setEmail(e.target.value)}
-                placeholder="you@example.com"
+                placeholder="name@zora-shopping.com"
                 required
               />
-              <label className="form-label-custom">Password</label>
+              <div className="d-flex justify-content-between align-items-center">
+                <label className="form-label-custom">Password</label>
+                <Link href="/forgot-password" className="auth-forgot-link">Forgot password?</Link>
+              </div>
               <input
                 className="form-input"
                 type="password"

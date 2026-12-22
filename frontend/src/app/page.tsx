@@ -103,7 +103,7 @@ export default function HomePage() {
       <Header />
 
       {/* ===== HERO SECTION (MATCHING 57fa2c9 EXACTLY) ===== */}
-      <div className="container my-1 my-md-2">
+      <div className="container home-hero-container my-1 my-md-2">
         <section className="hero shadow-sm">
           <div className="hero-grid-lines"></div>
           <div className="container-fluid px-4 px-md-5 py-3">
@@ -177,9 +177,9 @@ export default function HomePage() {
       </div>
 
       {/* ===== NEW ARRIVALS ===== */}
-      <section className="py-4 py-md-5" style={{ background: 'var(--bg2)' }}>
+      <section className="py-5 home-arrivals" style={{ background: 'var(--bg2)' }}>
         <div className="container px-1 px-md-2">
-          <div className="d-flex justify-content-between align-items-end mb-3">
+          <div className="d-flex justify-content-between align-items-end mb-4">
             <div>
               <div className="section-eyebrow">Latest</div>
               <h2 className="section-title mb-0">New Arrivals</h2>

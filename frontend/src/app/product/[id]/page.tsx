@@ -12,7 +12,8 @@ import { useWishlist } from '@/context/WishlistContext';
 import { useLanguage } from '@/context/LanguageContext';
 import { useAuth } from '@/context/AuthContext';
 
-export default function ProductDetailPage({ params }: { params: { id: string } }) {
+export default function ProductDetailPage({ params }: { params: Promise<{ id: string }> }) {
+  const { id } = React.use(params);
   const router = useRouter();
   const { addToCart } = useCart();
   const { isWishlisted, toggleWishlist } = useWishlist();
@@ -36,7 +37,7 @@ export default function ProductDetailPage({ params }: { params: { id: string } }
 
   useEffect(() => {
     setLoading(true);
-    fetch(`/api/products/${params.id}`)
+    fetch(`/api/products/${id}`)
       .then(res => res.json())
       .then(data => {
         if (data.status === 'success' && data.product) {
@@ -69,13 +70,13 @@ export default function ProductDetailPage({ params }: { params: { id: string } }
       .catch(() => {})
       .finally(() => setLoading(false));
 
-    fetch(`/api/products/${params.id}/reviews`)
+    fetch(`/api/products/${id}/reviews`)
       .then(response => response.json())
       .then(data => {
         if (data.status === 'success' && Array.isArray(data.reviews)) setReviews(data.reviews);
       })
       .catch(() => {});
-  }, [params.id]);
+  }, [id]);
 
   const submitReview = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -86,7 +87,7 @@ export default function ProductDetailPage({ params }: { params: { id: string } }
     }
     setReviewSubmitting(true);
     try {
-      const response = await fetch(`/api/products/${params.id}/reviews`, {
+      const response = await fetch(`/api/products/${id}/reviews`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ rating: reviewRating, comment: reviewComment }),

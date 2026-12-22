@@ -6,12 +6,13 @@ import { Header } from '@/components/layout/Header';
 import { Footer } from '@/components/layout/Footer';
 import { Order } from '@/types';
 
-export default function OrderSuccessPage({ params }: { params: { orderNumber: string } }) {
+export default function OrderSuccessPage({ params }: { params: Promise<{ orderNumber: string }> }) {
+  const { orderNumber } = React.use(params);
   const [order, setOrder] = useState<Order | null>(null);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    fetch(`/api/orders/${params.orderNumber}`)
+    fetch(`/api/orders/${orderNumber}`)
       .then(res => res.json())
       .then(data => {
         if (data.status === 'success' && data.order) {
@@ -20,7 +21,7 @@ export default function OrderSuccessPage({ params }: { params: { orderNumber: st
       })
       .catch(() => {})
       .finally(() => setLoading(false));
-  }, [params.orderNumber]);
+  }, [orderNumber]);
 
   return (
     <>
@@ -49,7 +50,7 @@ export default function OrderSuccessPage({ params }: { params: { orderNumber: st
           Thank You For Your Order!
         </h1>
         <p className="text-muted mb-4">
-          Your order <strong>#{params.orderNumber}</strong> has been received and is now being prepared by our logistics team.
+          Your order <strong>#{orderNumber}</strong> has been received and is now being prepared by our logistics team.
         </p>
 
         {loading ? (
@@ -100,13 +101,13 @@ export default function OrderSuccessPage({ params }: { params: { orderNumber: st
 
         <div className="d-flex justify-content-center gap-3 flex-wrap">
           <Link
-            href={`/order-track?order=${params.orderNumber}`}
+            href={`/order-track?order=${orderNumber}`}
             className="btn btn-hero text-decoration-none px-4 py-2 fw-bold"
           >
             <i className="fas fa-search-location me-2"></i> Track Your Order
           </Link>
           <Link
-            href={`/print-order/${params.orderNumber}`}
+            href={`/print-order/${orderNumber}`}
             className="btn btn-outline-primary text-decoration-none px-4 py-2 fw-semibold"
           >
             <i className="fas fa-print me-2"></i> Print Receipt
