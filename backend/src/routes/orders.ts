@@ -10,6 +10,8 @@ import {
   permanentDeleteOrder,
 } from '../db/db';
 import { getSessionUser } from '../utils/sessions';
+import { pgCancelOrder, pgLogActivity } from '../db/postgres-db';
+import { isDatabaseConfigured } from '../db/postgres';
 import type { OrderStatus } from '../types';
 
 const router = Router();
@@ -21,6 +23,8 @@ const orderStatuses: readonly OrderStatus[] = [
   'Delivery Requested',
   'Delivered',
   'Cancelled',
+  'Declined',
+  'Failed',
 ];
 
 function isOrderStatus(value: unknown): value is OrderStatus {
@@ -127,6 +131,62 @@ async function handleOrderUpdate(req: Request, res: Response, orderId: number, b
 
   return res.status(400).json({ status: 'error', message: 'No valid action specified.' });
 }
+
+// POST /api/orders/:id/cancel
+router.post('/:id/cancel', async (req: Request, res: Response) => {
+  try {
+    const orderId = Number(req.params.id);
+    if (!Number.isSafeInteger(orderId) || orderId <= 0) {
+      return res.status(400).json({ status: 'error', message: 'A valid order is required.' });
+    }
+    const user = await getSessionUser(req);
+    if (!user) {
+      return res.status(401).json({ status: 'error', message: 'Sign in to cancel an order.' });
+    }
+    const reason = typeof req.body?.reason === 'string' && req.body.reason.trim()
+      ? req.body.reason.trim().slice(0, 250)
+      : 'Cancelled by user';
+
+    if (user.role === 'user') {
+      const myOrders = await getOrders({ userId: user.id });
+      const target = myOrders.find(o => o.id === orderId);
+      if (!target) {
+        return res.status(403).json({ status: 'error', message: 'Order not found in your account.' });
+      }
+      if (!['Pending', 'Processing'].includes(target.status)) {
+        return res.status(400).json({ status: 'error', message: 'Only pending or processing orders can be cancelled.' });
+      }
+    } else if (!['admin', 'store_manager'].includes(user.role)) {
+      return res.status(403).json({ status: 'error', message: 'Not authorized to cancel this order.' });
+    }
+
+    const updated = isDatabaseConfigured()
+      ? await pgCancelOrder(orderId, reason, {
+          id: user.id,
+          name: `${user.first_name} ${user.last_name}`,
+          role: user.role,
+        })
+      : await updateOrderStatus(orderId, 'Cancelled', reason);
+
+    if (isDatabaseConfigured() && updated) {
+      await pgLogActivity({
+        actor_id: user.id,
+        actor_name: `${user.first_name} ${user.last_name}`,
+        actor_role: user.role,
+        action_type: 'cancel_order',
+        entity_type: 'order',
+        entity_id: orderId,
+        entity_ref: updated.order_number,
+        description: `Cancelled order ${updated.order_number}: ${reason}`,
+        ip_address: req.ip,
+      });
+    }
+
+    return res.json({ status: 'success', order: updated });
+  } catch (err: any) {
+    return res.status(500).json({ status: 'error', message: err.message });
+  }
+});
 
 // GET /api/orders/:id
 router.get('/:id', async (req: Request, res: Response) => {

@@ -160,6 +160,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
     { section: 'Catalog' },
     { name: 'Products', path: '/admin/products', icon: 'fas fa-box' },
     { name: 'Draft', path: '/admin/products?status=draft', icon: 'fas fa-file-alt' },
+    { name: 'Product Colors', path: '/admin/products/colors', icon: 'fas fa-palette' },
     { name: 'Categories', path: '/admin/categories', icon: 'fas fa-tags' },
     { name: 'Inventory', path: '/admin/inventory', icon: 'fas fa-warehouse' },
 
@@ -181,6 +182,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
     { name: 'Reports & Analytics', path: '/admin/reports', icon: 'fas fa-chart-line' },
 
     { section: 'System' },
+    { name: 'Activity Log', path: '/admin/activity-log', icon: 'fas fa-history' },
     { name: 'Notifications', path: '/admin/notifications', icon: 'fas fa-bell' },
     { name: 'Trash / Recovery', path: '/admin/trash', icon: 'fas fa-trash-alt', badge: trashCount },
     { name: 'Security & Settings', path: '/admin/settings', icon: 'fas fa-cog' },

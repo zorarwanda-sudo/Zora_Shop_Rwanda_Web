@@ -94,6 +94,11 @@ export default function LoginPage() {
                   minLength={8}
                   required
                 />
+                <div className="d-flex justify-content-end mt-2">
+                  <Link href="/forgot-password" className="small text-decoration-none">
+                    Forgot password?
+                  </Link>
+                </div>
                 <button type="submit" className="btn-primary-full" disabled={submitting}>
                   {submitting ? 'Signing in...' : 'Sign In'}
                 </button>

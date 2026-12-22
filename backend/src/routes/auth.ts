@@ -1,6 +1,8 @@
 import { Router, Request, Response } from 'express';
+import crypto from 'crypto';
 import { query, isDatabaseConfigured } from '../db/postgres';
 import { verifyPassword, hashPassword } from '../utils/auth';
+import { pgLogActivity } from '../db/postgres-db';
 import {
   createUserSession,
   getSessionUser,
@@ -41,6 +43,18 @@ router.post('/login', async (req: Request, res: Response) => {
     const user = dbRes.rows[0];
     const sessionToken = await createUserSession(user.id);
     setSessionCookie(res, sessionToken);
+
+    await pgLogActivity({
+      actor_id: user.id,
+      actor_name: `${user.first_name} ${user.last_name}`,
+      actor_role: user.role,
+      action_type: 'user_login',
+      entity_type: 'user',
+      entity_id: user.id,
+      entity_ref: user.email,
+      description: `${user.first_name} ${user.last_name} signed in (${user.role})`,
+      ip_address: req.ip,
+    });
 
     return res.json({
       status: 'success',
@@ -183,6 +197,92 @@ const handleProfileUpdate = async (req: Request, res: Response) => {
 
 router.patch('/profile', handleProfileUpdate);
 router.put('/profile', handleProfileUpdate);
+
+// POST /api/auth/forgot-password
+router.post('/forgot-password', async (req: Request, res: Response) => {
+  try {
+    if (!isDatabaseConfigured()) {
+      return res.status(503).json({ status: 'error', message: 'Database is not configured.' });
+    }
+    const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+    if (!email) {
+      return res.status(400).json({ status: 'error', message: 'Please enter your email address.' });
+    }
+    const found = await query('SELECT id, first_name, email FROM users WHERE LOWER(email) = $1', [email]);
+    if (found.rows.length > 0) {
+      const token = crypto.randomBytes(24).toString('hex');
+      const expires = new Date(Date.now() + 60 * 60 * 1000);
+      await query(
+        'UPDATE users SET reset_token = $1, reset_expires = $2 WHERE id = $3',
+        [token, expires, found.rows[0].id]
+      );
+      await pgLogActivity({
+        actor_id: found.rows[0].id,
+        actor_name: found.rows[0].first_name,
+        actor_role: 'user',
+        action_type: 'password_reset_requested',
+        entity_type: 'user',
+        entity_id: found.rows[0].id,
+        entity_ref: found.rows[0].email,
+        description: `Password reset requested for ${found.rows[0].email}`,
+        ip_address: req.ip,
+      });
+      return res.json({
+        status: 'success',
+        message: 'If an account exists for that email, a password reset link has been generated.',
+        reset_token: process.env.NODE_ENV !== 'production' ? token : undefined,
+      });
+    }
+    return res.json({
+      status: 'success',
+      message: 'If an account exists for that email, a password reset link has been generated.',
+    });
+  } catch (err) {
+    console.error('Forgot password error:', err);
+    return res.status(500).json({ status: 'error', message: 'Unable to process request right now.' });
+  }
+});
+
+// POST /api/auth/reset-password
+router.post('/reset-password', async (req: Request, res: Response) => {
+  try {
+    if (!isDatabaseConfigured()) {
+      return res.status(503).json({ status: 'error', message: 'Database is not configured.' });
+    }
+    const token = typeof req.body?.token === 'string' ? req.body.token.trim() : '';
+    const password = typeof req.body?.password === 'string' ? req.body.password : '';
+    if (!token || password.length < 6) {
+      return res.status(400).json({ status: 'error', message: 'A valid reset token and password (6+ characters) are required.' });
+    }
+    const found = await query(
+      'SELECT id, email, first_name FROM users WHERE reset_token = $1 AND reset_expires > NOW()',
+      [token]
+    );
+    if (!found.rows[0]) {
+      return res.status(400).json({ status: 'error', message: 'This reset link is invalid or has expired.' });
+    }
+    const hashed = await hashPassword(password);
+    await query(
+      'UPDATE users SET password = $1, reset_token = NULL, reset_expires = NULL WHERE id = $2',
+      [hashed, found.rows[0].id]
+    );
+    await pgLogActivity({
+      actor_id: found.rows[0].id,
+      actor_name: found.rows[0].first_name,
+      actor_role: 'user',
+      action_type: 'password_reset_completed',
+      entity_type: 'user',
+      entity_id: found.rows[0].id,
+      entity_ref: found.rows[0].email,
+      description: `Password reset completed for ${found.rows[0].email}`,
+      ip_address: req.ip,
+    });
+    return res.json({ status: 'success', message: 'Your password has been updated. You can now sign in.' });
+  } catch (err) {
+    console.error('Reset password error:', err);
+    return res.status(500).json({ status: 'error', message: 'Unable to reset password right now.' });
+  }
+});
 
 // GET /api/auth/profile
 router.get('/profile', async (req: Request, res: Response) => {

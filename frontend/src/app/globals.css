@@ -4,9 +4,9 @@
   --bg3: #f1f3f5;
   --card: #ffffff;
   --border: #e9ecef;
-  --accent: #fb7c00;
-  --accent2: #e06f00;
-  --accent3: #ffe5cc;
+  --accent: #2563eb;
+  --accent2: #1645c7;
+  --accent3: #dbeafe;
   --primary: #012a5e;
   --text: #012a5e;
   --text2: #495057;
@@ -70,7 +70,7 @@ body.page-fade-up {
   font-size: 0.85rem;
   font-weight: 500;
   letter-spacing: 0.5px;
-  text-transform: uppercase;
+  text-transform: none;
   padding: 0.4rem 0.6rem !important;
   transition: color 0.2s;
   cursor: pointer;
@@ -109,13 +109,13 @@ body.page-fade-up {
 .btn-nav-cart:hover { border-color: var(--accent); color: var(--accent); }
 
 .search-bar {
-  background: var(--bg3);
-  border: 1px solid var(--border);
+  background: transparent;
+  border: 0;
   border-radius: 50px;
   color: var(--text);
   padding: 0.4rem 1rem;
   font-size: 0.85rem;
-  width: 180px;
+  width: 245px;
   outline: none;
   transition: border-color 0.2s;
 }
@@ -136,7 +136,7 @@ body.page-fade-up {
   background-color: #0b1120;
   background-image: 
     linear-gradient(90deg, rgba(8, 12, 22, 0.88) 0%, rgba(15, 23, 42, 0.48) 50%, rgba(15, 23, 42, 0.12) 100%),
-    url('/uploads/hero-background-image.png');
+    url('/uploads/hero_background_image.png');
   background-size: cover;
   background-repeat: no-repeat;
   background-position: center right;
@@ -1874,7 +1874,7 @@ img[src*="Logo.png"] {
         background-size: cover !important;
         background-image: 
             linear-gradient(180deg, rgba(8, 12, 22, 0.72) 0%, rgba(15, 23, 42, 0.78) 100%),
-            url('/uploads/hero-background-image.png') !important;
+            url('/uploads/hero_background_image.png') !important;
         box-shadow: 0 8px 24px rgba(0,0,0,0.2) !important;
         display: flex !important;
         align-items: center !important;
@@ -2799,7 +2799,7 @@ img { max-width: 100%; }
   background-color: #0b1120;
   background-image: 
     linear-gradient(90deg, rgba(8, 12, 22, 0.88) 0%, rgba(15, 23, 42, 0.48) 50%, rgba(15, 23, 42, 0.12) 100%),
-    url('/uploads/hero-background-image.png');
+    url('/uploads/hero_background_image.png');
   background-size: cover;
   background-repeat: no-repeat;
   background-position: center right;
@@ -3833,4 +3833,98 @@ img { max-width: 100%; }
 [data-theme="dark"] .custom-input-field:-webkit-autofill:focus {
   -webkit-text-fill-color: var(--text);
   box-shadow: 0 0 0 1000px var(--bg3) inset;
+}
+
+/* ===== LEGACY-PHP-NEW SYNC: PROMO BAR, HOLIDAY THEMES & SEARCH SUGGESTIONS ===== */
+.zora-promo-bar {
+  background: linear-gradient(90deg, #1d4ed8 0%, #2563eb 50%, #0f172a 100%);
+  color: #fff;
+  font-size: 0.82rem;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.14);
+}
+.zora-promo-bar.promo-mode-holiday,
+.zora-promo-bar.promo-mode-christmas {
+  background: linear-gradient(90deg, #09261e 0%, #0f3a2e 45%, #7f1d1d 100%);
+}
+.zora-promo-bar.promo-mode-warning {
+  background: linear-gradient(90deg, #b45309 0%, #d97706 100%);
+}
+
+.navbar-main.navbar-holiday,
+[data-theme="dark"] .navbar-main.navbar-holiday {
+  position: sticky;
+  color: #f8fafc;
+  border-bottom: 2px solid rgba(250, 204, 21, 0.45);
+  box-shadow: 0 6px 22px rgba(0, 0, 0, 0.22);
+}
+.navbar-main.navbar-holiday-christmas,
+[data-theme="dark"] .navbar-main.navbar-holiday-christmas {
+  background:
+    radial-gradient(circle at 10% 35%, rgba(220, 38, 38, 0.28), transparent 36%),
+    radial-gradient(circle at 90% 45%, rgba(234, 179, 8, 0.16), transparent 38%),
+    linear-gradient(95deg, #09261e 0%, #0f3a2e 48%, #3c1118 100%) !important;
+}
+.navbar-main.navbar-holiday-winter,
+[data-theme="dark"] .navbar-main.navbar-holiday-winter {
+  background:
+    radial-gradient(circle at 12% 35%, rgba(56, 189, 248, 0.22), transparent 38%),
+    linear-gradient(95deg, #09172e 0%, #102a52 54%, #1d3f72 100%) !important;
+}
+.navbar-main.navbar-holiday-new_year,
+[data-theme="dark"] .navbar-main.navbar-holiday-new_year {
+  background:
+    radial-gradient(circle at 14% 40%, rgba(245, 158, 11, 0.22), transparent 38%),
+    linear-gradient(95deg, #0f172a 0%, #1e1b4b 52%, #3b2609 100%) !important;
+}
+.navbar-main.navbar-holiday .nav-link-custom,
+.navbar-main.navbar-holiday .btn-nav-cart {
+  color: #f8fafc !important;
+}
+.navbar-main.navbar-holiday .nav-search-box .search-bar {
+  color: #f8fafc;
+}
+.navbar-main.navbar-holiday .nav-search-box .search-bar::placeholder {
+  color: rgba(248, 250, 252, 0.72);
+}
+
+.zora-search-suggestions {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  right: 0;
+  min-width: 300px;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  overflow: hidden;
+  z-index: 1200;
+}
+.zora-suggestion-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  text-decoration: none;
+  color: var(--text);
+  border-bottom: 1px solid var(--border);
+  transition: background 0.15s;
+}
+.zora-suggestion-item:hover {
+  background: var(--bg2);
+}
+.zora-suggestion-item img {
+  width: 40px;
+  height: 40px;
+  object-fit: cover;
+  border-radius: 8px;
+  flex-shrink: 0;
+}
+
+@media print {
+  header, footer, .mobile-bottom-nav, .no-print {
+    display: none !important;
+  }
+  body.page-fade-up {
+    padding-top: 0 !important;
+  }
 }

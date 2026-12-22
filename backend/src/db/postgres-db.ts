@@ -111,16 +111,21 @@ export async function pgGetProducts(options?: {
       p.category_id,
       c.name AS cat_name,
       p.name,
+      COALESCE(p.brand, '') AS brand,
+      COALESCE(p.sku, '') AS sku,
+      COALESCE(p.short_description, '') AS short_description,
       p.description,
       p.price::float,
       p.discount_price::float,
       p.discount_expiry,
       p.image,
       p.stock,
+      p.base_stock,
       p.rating::float,
       p.is_featured,
       p.is_new,
       p.status,
+      p.created_by,
       p.tags,
       p.sizes,
       p.colors,
@@ -140,6 +145,9 @@ export async function pgGetProducts(options?: {
     category_id: row.category_id,
     cat_name: row.cat_name || 'Uncategorized',
     name: row.name,
+    brand: row.brand || '',
+    sku: row.sku || '',
+    short_description: row.short_description || '',
     description: row.description || '',
     price: row.price,
     discount_price: row.discount_price,
@@ -147,11 +155,13 @@ export async function pgGetProducts(options?: {
     image: row.image || 'default_product.jpg',
     gallery_images: [row.image || 'default_product.jpg'],
     stock: row.stock || 0,
+    base_stock: row.base_stock ?? null,
     rating: row.rating || 5.0,
     review_count: row.review_count || 0,
     is_featured: !!row.is_featured,
     is_new: !!row.is_new,
     status: row.status === 'draft' ? 'draft' : 'active',
+    created_by: row.created_by ?? null,
     tags: parseTags(row.tags),
     sizes: parseJsonField<string[]>(row.sizes, []),
     colors: parseJsonField<any[]>(row.colors, []),
@@ -168,16 +178,21 @@ export async function pgGetProductById(id: number): Promise<Product | null> {
       p.category_id,
       c.name AS cat_name,
       p.name,
+      COALESCE(p.brand, '') AS brand,
+      COALESCE(p.sku, '') AS sku,
+      COALESCE(p.short_description, '') AS short_description,
       p.description,
       p.price::float,
       p.discount_price::float,
       p.discount_expiry,
       p.image,
       p.stock,
+      p.base_stock,
       p.rating::float,
       p.is_featured,
       p.is_new,
       p.status,
+      p.created_by,
       p.tags,
       p.sizes,
       p.colors,
@@ -192,21 +207,35 @@ export async function pgGetProductById(id: number): Promise<Product | null> {
 
   const row = res.rows[0];
 
-  // Fetch gallery images from product_images
-  const imgRes = await query(
-    'SELECT image_path, color_name, sizes, price::float FROM product_images WHERE product_id = $1',
-    [id]
-  );
-  const gallery = imgRes.rows.map(r => r.image_path);
+  const [imgRes, catRes] = await Promise.all([
+    query(
+      'SELECT id, product_id, variant_name, color_name, sizes, image_path, price::float, stock, is_gallery FROM product_images WHERE product_id = $1 ORDER BY id ASC',
+      [id]
+    ),
+    query(
+      'SELECT category_id FROM product_categories WHERE product_id = $1',
+      [id]
+    )
+  ]);
+
+  const gallery = imgRes.rows.map(r => r.image_path).filter(Boolean);
   if (gallery.length === 0 && row.image) {
     gallery.push(row.image);
+  }
+  const categoryIds = catRes.rows.map(r => Number(r.category_id));
+  if (row.category_id && !categoryIds.includes(Number(row.category_id))) {
+    categoryIds.unshift(Number(row.category_id));
   }
 
   return {
     id: row.id,
     category_id: row.category_id,
+    category_ids: categoryIds,
     cat_name: row.cat_name || 'Uncategorized',
     name: row.name,
+    brand: row.brand || '',
+    sku: row.sku || '',
+    short_description: row.short_description || '',
     description: row.description || '',
     price: row.price,
     discount_price: row.discount_price,
@@ -214,14 +243,30 @@ export async function pgGetProductById(id: number): Promise<Product | null> {
     image: row.image || 'default_product.jpg',
     gallery_images: gallery,
     stock: row.stock || 0,
+    base_stock: row.base_stock ?? null,
     rating: row.rating || 5.0,
     review_count: row.review_count || 0,
     is_featured: !!row.is_featured,
     is_new: !!row.is_new,
     status: row.status === 'draft' ? 'draft' : 'active',
+    created_by: row.created_by ?? null,
     tags: parseTags(row.tags),
     sizes: parseJsonField<string[]>(row.sizes, []),
-    colors: parseJsonField<any[]>(row.colors, []),
+    colors: imgRes.rows.filter(r => !r.is_gallery && r.color_name !== 'Gallery').length > 0
+      ? imgRes.rows
+          .filter(r => !r.is_gallery && r.color_name !== 'Gallery')
+          .map(r => ({
+            id: r.id,
+            product_id: r.product_id,
+            variant_name: r.variant_name || null,
+            color_name: r.color_name,
+            image_path: r.image_path,
+            sizes: r.sizes ? String(r.sizes).split(',').map((s: string) => s.trim()).filter(Boolean) : [],
+            price: r.price ?? null,
+            stock: r.stock ?? null,
+            is_gallery: !!r.is_gallery,
+          }))
+      : parseJsonField<any[]>(row.colors, []),
     created_at: new Date(row.created_at).toISOString()
   };
 }
@@ -232,24 +277,30 @@ export async function pgSaveProduct(product: Partial<Product> & { name: string; 
       UPDATE products SET
         category_id = $1,
         name = $2,
-        description = $3,
-        price = $4,
-        discount_price = $5,
-        discount_expiry = $6,
-        image = COALESCE($7, image),
-        stock = $8,
-        is_featured = $9,
-        is_new = $10,
-        tags = $11,
-        sizes = $12,
-        colors = $13,
-        status = COALESCE($14, status)
-      WHERE id = $15
+        brand = COALESCE($3, brand),
+        sku = COALESCE($4, sku),
+        short_description = COALESCE($5, short_description),
+        description = $6,
+        price = $7,
+        discount_price = $8,
+        discount_expiry = $9,
+        image = COALESCE($10, image),
+        stock = $11,
+        is_featured = $12,
+        is_new = $13,
+        tags = $14,
+        sizes = $15,
+        colors = $16,
+        status = COALESCE($17, status)
+      WHERE id = $18
       RETURNING *
     `;
     const res = await query(sql, [
       product.category_id ?? null,
       product.name,
+      product.brand ?? null,
+      product.sku ?? null,
+      product.short_description ?? null,
       product.description ?? '',
       product.price,
       product.discount_price ?? null,
@@ -264,19 +315,35 @@ export async function pgSaveProduct(product: Partial<Product> & { name: string; 
       product.status ?? null,
       product.id
     ]);
+
+    if (Array.isArray(product.category_ids)) {
+      await query('DELETE FROM product_categories WHERE product_id = $1', [product.id]);
+      for (const cid of product.category_ids) {
+        if (Number.isInteger(Number(cid)) && Number(cid) > 0) {
+          await query(
+            'INSERT INTO product_categories (product_id, category_id) VALUES ($1, $2) ON CONFLICT DO NOTHING',
+            [product.id, Number(cid)]
+          );
+        }
+      }
+    }
+
     return (await pgGetProductById(res.rows[0].id))!;
   }
 
   const sql = `
     INSERT INTO products (
-      category_id, name, description, price, discount_price, discount_expiry,
-      image, stock, rating, is_featured, is_new, tags, sizes, colors, status
-    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+      category_id, name, brand, sku, short_description, description, price, discount_price, discount_expiry,
+      image, stock, rating, is_featured, is_new, tags, sizes, colors, status, created_by
+    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)
     RETURNING id
   `;
   const res = await query(sql, [
     product.category_id ?? null,
     product.name,
+    product.brand ?? '',
+    product.sku ?? '',
+    product.short_description ?? '',
     product.description ?? '',
     product.price,
     product.discount_price ?? null,
@@ -289,10 +356,23 @@ export async function pgSaveProduct(product: Partial<Product> & { name: string; 
     JSON.stringify(product.tags ?? []),
     JSON.stringify(product.sizes ?? []),
     JSON.stringify(product.colors ?? []),
-    product.status ?? 'active'
+    product.status ?? 'active',
+    product.created_by ?? null
   ]);
 
   const newId = res.rows[0].id;
+
+  const catIds = Array.isArray(product.category_ids) && product.category_ids.length > 0
+    ? product.category_ids
+    : (product.category_id ? [product.category_id] : []);
+  for (const cid of catIds) {
+    if (Number.isInteger(Number(cid)) && Number(cid) > 0) {
+      await query(
+        'INSERT INTO product_categories (product_id, category_id) VALUES ($1, $2) ON CONFLICT DO NOTHING',
+        [newId, Number(cid)]
+      );
+    }
+  }
 
   // Insert gallery images into product_images
   if (product.gallery_images && Array.isArray(product.gallery_images)) {
@@ -357,18 +437,109 @@ export async function pgDeleteProduct(id: number): Promise<boolean> {
 
 export async function pgGetProductColors(productId: number) {
   const res = await query(
-    'SELECT id, product_id, color_name, image_path, sizes, price::float, created_at FROM product_images WHERE product_id = $1 ORDER BY id DESC',
+    'SELECT id, product_id, variant_name, color_name, image_path, sizes, price::float, stock, is_gallery, created_at FROM product_images WHERE product_id = $1 ORDER BY is_gallery ASC, id DESC',
     [productId]
   );
   return res.rows;
 }
 
-export async function pgAddProductColor(productId: number, colorName: string, imagePath: string, price?: number) {
+export async function pgAddProductColor(
+  productId: number,
+  colorName: string,
+  imagePath: string,
+  price?: number,
+  extra?: { variant_name?: string; sizes?: string; stock?: number | null; is_gallery?: boolean }
+) {
   const res = await query(
-    'INSERT INTO product_images (product_id, color_name, image_path, price, created_at) VALUES ($1, $2, $3, $4, NOW()) RETURNING *',
-    [productId, colorName, imagePath, price ?? null]
+    `INSERT INTO product_images (product_id, variant_name, color_name, image_path, sizes, price, stock, is_gallery, created_at)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NOW()) RETURNING *`,
+    [
+      productId,
+      extra?.variant_name ?? null,
+      colorName,
+      imagePath,
+      extra?.sizes ?? null,
+      price ?? null,
+      extra?.stock ?? null,
+      !!extra?.is_gallery,
+    ]
   );
   return res.rows[0];
+}
+
+export async function pgUpdateProductColor(
+  imageId: number,
+  updates: { variant_name?: string | null; color_name?: string; sizes?: string | null; price?: number | null; stock?: number | null; image_path?: string }
+) {
+  const res = await query(
+    `UPDATE product_images SET
+      variant_name = COALESCE($1, variant_name),
+      color_name = COALESCE($2, color_name),
+      sizes = COALESCE($3, sizes),
+      price = COALESCE($4, price),
+      stock = COALESCE($5, stock),
+      image_path = COALESCE($6, image_path)
+     WHERE id = $7
+     RETURNING *`,
+    [
+      updates.variant_name ?? null,
+      updates.color_name ?? null,
+      updates.sizes ?? null,
+      updates.price ?? null,
+      updates.stock ?? null,
+      updates.image_path ?? null,
+      imageId,
+    ]
+  );
+  return res.rows[0] || null;
+}
+
+export async function pgSetPrimaryProductImage(productId: number, imagePath: string) {
+  const res = await query(
+    'UPDATE products SET image = $1 WHERE id = $2 RETURNING id, image',
+    [imagePath, productId]
+  );
+  return res.rows[0] || null;
+}
+
+export async function pgSearchSuggestions(q: string, includeDrafts = false) {
+  const clean = q.trim();
+  if (!clean) return [];
+  const statusFilter = includeDrafts ? '' : "AND p.status = 'active'";
+  const res = await query(
+    `SELECT p.id, p.name, p.brand, p.sku, p.price::float, p.discount_price::float, p.image, c.name AS cat_name, p.status
+     FROM products p
+     LEFT JOIN categories c ON p.category_id = c.id
+     WHERE (p.name ILIKE $1 OR COALESCE(p.brand, '') ILIKE $1 OR COALESCE(p.sku, '') ILIKE $1 OR COALESCE(p.tags, '') ILIKE $1)
+     ${statusFilter}
+     ORDER BY p.is_featured DESC, p.created_at DESC
+     LIMIT 8`,
+    [`%${clean}%`]
+  );
+  return res.rows;
+}
+
+export async function pgCheckDuplicateProduct(name: string, sku?: string, excludeId?: number) {
+  const conditions: string[] = [];
+  const params: any[] = [];
+  let idx = 1;
+  if (name.trim()) {
+    conditions.push(`LOWER(TRIM(name)) = LOWER(TRIM($${idx++}))`);
+    params.push(name.trim());
+  }
+  if (sku && sku.trim()) {
+    conditions.push(`LOWER(TRIM(COALESCE(sku, ''))) = LOWER(TRIM($${idx++}))`);
+    params.push(sku.trim());
+  }
+  if (conditions.length === 0) return { duplicate: false, matches: [] };
+  let sql = `SELECT id, name, sku, image, status FROM products WHERE (${conditions.join(' OR ')})`;
+  if (excludeId && excludeId > 0) {
+    sql += ` AND id != $${idx++}`;
+    params.push(excludeId);
+  }
+  sql += ' LIMIT 5';
+  const res = await query(sql, params);
+  return { duplicate: res.rows.length > 0, matches: res.rows };
 }
 
 export async function pgDeleteProductColor(imageId: number): Promise<boolean> {
@@ -379,7 +550,7 @@ export async function pgDeleteProductColor(imageId: number): Promise<boolean> {
 /* ==================== CATEGORIES ==================== */
 export async function pgGetCategories(): Promise<Category[]> {
   const res = await query(`
-    SELECT c.id, c.parent_id, c.name, c.icon,
+    SELECT c.id, c.parent_id, c.name, c.name_en, c.name_rw, c.icon,
            COALESCE(NULLIF(BTRIM(c.image), ''), own_product.image, NULLIF(BTRIM(parent.image), ''), parent_product.image) AS image
     FROM categories c
     LEFT JOIN categories parent ON parent.id = c.parent_id
@@ -423,12 +594,15 @@ export async function pgSaveCategory(category: Partial<Category> & { name: strin
   if (category.id) {
     const sql = `
       UPDATE categories 
-      SET name = $1, icon = COALESCE($2, icon), image = COALESCE($3, image), parent_id = $4
-      WHERE id = $5
-      RETURNING id, parent_id, name, icon, image
+      SET name = $1, name_en = COALESCE($2, name_en), name_rw = COALESCE($3, name_rw),
+          icon = COALESCE($4, icon), image = COALESCE($5, image), parent_id = $6
+      WHERE id = $7
+      RETURNING id, parent_id, name, name_en, name_rw, icon, image
     `;
     const res = await query(sql, [
       category.name,
+      category.name_en ?? null,
+      category.name_rw ?? null,
       category.icon ?? null,
       category.image ?? null,
       category.parent_id ?? null,
@@ -438,12 +612,14 @@ export async function pgSaveCategory(category: Partial<Category> & { name: strin
   }
 
   const sql = `
-    INSERT INTO categories (name, icon, image, parent_id)
-    VALUES ($1, $2, $3, $4)
-    RETURNING id, parent_id, name, icon, image
+    INSERT INTO categories (name, name_en, name_rw, icon, image, parent_id)
+    VALUES ($1, $2, $3, $4, $5, $6)
+    RETURNING id, parent_id, name, name_en, name_rw, icon, image
   `;
   const res = await query(sql, [
     category.name,
+    category.name_en ?? category.name,
+    category.name_rw ?? category.name,
     category.icon ?? 'fas fa-box',
     category.image ?? null,
     category.parent_id ?? null
@@ -581,6 +757,11 @@ export async function pgGetOrders(options?: {
     rider_phone: row.rider_phone,
     order_notes: row.order_notes || '',
     delivery_proof: row.delivery_proof,
+    cancel_reason: row.cancel_reason || null,
+    cancelled_at: row.cancelled_at ? new Date(row.cancelled_at).toISOString() : null,
+    cancelled_by: row.cancelled_by ?? null,
+    cancelled_by_name: row.cancelled_by_name || null,
+    cancelled_by_role: row.cancelled_by_role || null,
     deleted_at: row.deleted_at ? new Date(row.deleted_at).toISOString() : null,
     created_at: new Date(row.created_at).toISOString(),
     items: itemsByOrder[row.id] || []
@@ -647,6 +828,11 @@ export async function pgGetOrderByNumber(orderNumber: string): Promise<Order | n
     rider_phone: row.rider_phone,
     order_notes: row.order_notes || '',
     delivery_proof: row.delivery_proof,
+    cancel_reason: row.cancel_reason || null,
+    cancelled_at: row.cancelled_at ? new Date(row.cancelled_at).toISOString() : null,
+    cancelled_by: row.cancelled_by ?? null,
+    cancelled_by_name: row.cancelled_by_name || null,
+    cancelled_by_role: row.cancelled_by_role || null,
     deleted_at: row.deleted_at ? new Date(row.deleted_at).toISOString() : null,
     created_at: new Date(row.created_at).toISOString(),
     items: itemsRes.rows.map(item => ({
@@ -1021,6 +1207,31 @@ export async function pgGetUsers(): Promise<User[]> {
 }
 
 /* ==================== SETTINGS & STATS ==================== */
+const ALLOWED_SETTINGS_KEYS = new Set([
+  'store_name', 'contact_email', 'support_phone', 'store_address',
+  'support_email_sales', 'support_working_hours',
+  'social_twitter', 'social_facebook', 'social_instagram', 'social_tiktok',
+  'site_font_family', 'site_background_image',
+  'store_order_status', 'store_order_delay_hours', 'store_order_message', 'store_order_problem_faced',
+  'global_delivery_days', 'auto_cancel_days', 'auto_cancel_unit',
+  'perk_delivery_en', 'perk_delivery_rw', 'perk_quality_en', 'perk_quality_rw',
+  'perk_return_en', 'perk_return_rw', 'perk_payment_en', 'perk_payment_rw',
+  'trust_badge_1_title', 'trust_badge_1_title_rw', 'trust_badge_1_subtitle', 'trust_badge_1_subtitle_rw', 'trust_badge_1_icon',
+  'trust_badge_2_title', 'trust_badge_2_title_rw', 'trust_badge_2_subtitle', 'trust_badge_2_subtitle_rw', 'trust_badge_2_icon',
+  'trust_badge_3_title', 'trust_badge_3_title_rw', 'trust_badge_3_subtitle', 'trust_badge_3_subtitle_rw', 'trust_badge_3_icon',
+  'trust_badge_4_title', 'trust_badge_4_title_rw', 'trust_badge_4_subtitle', 'trust_badge_4_subtitle_rw', 'trust_badge_4_icon',
+  'page_about_hero_title', 'page_about_hero_desc', 'page_about_vision', 'page_about_content',
+  'page_contact_hero_title', 'page_contact_hero_desc', 'page_contact_content',
+  'page_terms_title', 'page_terms_content',
+  'page_how_to_order_title', 'page_how_to_order_desc', 'page_how_to_order_content',
+  'page_returns_title', 'page_returns_content',
+  'promo_bar_enabled', 'promo_bar_mode', 'promo_bar_text', 'promo_bar_text_rw',
+  'promo_bar_btn_text', 'promo_bar_link',
+  'logo_christmas_hat', 'logo_christmas_hat_expiry',
+  'header_holiday_enabled', 'hero_holiday_enabled',
+  'footer_holiday_enabled', 'footer_holiday_style'
+]);
+
 export async function pgGetStoreSettings(): Promise<StoreSettings> {
   const res = await query('SELECT setting_key, setting_value FROM settings');
   const map: Record<string, string> = {};
@@ -1029,11 +1240,12 @@ export async function pgGetStoreSettings(): Promise<StoreSettings> {
   });
 
   return {
+    ...map,
     store_name: map['store_name'] || 'ZORA',
     store_order_status: (map['store_order_status'] as any) || 'enable',
     store_order_message: map['store_order_message'] || '',
     store_open: map['store_order_status'] !== 'disable',
-    announcement_banner: map['store_order_message'] || '',
+    announcement_banner: map['promo_bar_text'] || map['store_order_message'] || '',
     support_phone: map['support_phone'] || '+250 785 242 513',
     support_email: map['contact_email'] || 'zora@gmail.com',
     store_address: map['store_address'] || 'Kigali, Rwanda',
@@ -1045,12 +1257,14 @@ export async function pgGetStoreSettings(): Promise<StoreSettings> {
 
 export async function pgUpdateStoreSettings(settings: Partial<StoreSettings>): Promise<StoreSettings> {
   const entries: [string, string][] = [];
-  if (settings.store_name) entries.push(['store_name', settings.store_name]);
-  if (settings.support_phone) entries.push(['support_phone', settings.support_phone]);
-  if (settings.support_email) entries.push(['contact_email', settings.support_email]);
-  if (settings.store_address) entries.push(['store_address', settings.store_address]);
-  if (settings.store_order_status) entries.push(['store_order_status', settings.store_order_status]);
-  if (settings.store_order_message !== undefined) entries.push(['store_order_message', settings.store_order_message]);
+  for (const [rawKey, rawVal] of Object.entries(settings)) {
+    if (rawVal === undefined || rawVal === null) continue;
+    if (rawKey === 'support_email') {
+      entries.push(['contact_email', String(rawVal)]);
+    } else if (ALLOWED_SETTINGS_KEYS.has(rawKey)) {
+      entries.push([rawKey, String(rawVal)]);
+    }
+  }
 
   for (const [k, v] of entries) {
     await query(`
@@ -1287,4 +1501,301 @@ export async function pgGetAdminNotifications() {
     ORDER BY created_at DESC
   `);
   return res.rows;
+}
+
+export async function pgClearAdminNotifications() {
+  const res = await query('DELETE FROM admin_notifications');
+  return res.rowCount ?? 0;
+}
+
+/* ==================== ACTIVITY LOGS ==================== */
+export async function pgLogActivity(entry: {
+  actor_id?: number | null;
+  actor_name?: string | null;
+  actor_role?: string;
+  action_type: string;
+  entity_type?: string | null;
+  entity_id?: number | null;
+  entity_ref?: string | null;
+  description: string;
+  metadata?: Record<string, any> | string | null;
+  ip_address?: string | null;
+}) {
+  try {
+    const meta = entry.metadata
+      ? (typeof entry.metadata === 'string' ? entry.metadata : JSON.stringify(entry.metadata))
+      : null;
+    await query(
+      `INSERT INTO activity_logs
+       (actor_id, actor_name, actor_role, action_type, entity_type, entity_id, entity_ref, description, metadata, ip_address, created_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, NOW())`,
+      [
+        entry.actor_id ?? null,
+        entry.actor_name ?? null,
+        entry.actor_role || 'system',
+        entry.action_type,
+        entry.entity_type ?? null,
+        entry.entity_id ?? null,
+        entry.entity_ref ?? null,
+        entry.description,
+        meta,
+        entry.ip_address ?? null,
+      ]
+    );
+  } catch (err) {
+    console.warn('Activity log write failed (non-fatal):', (err as Error).message);
+  }
+}
+
+export async function pgGetActivityLogs(options?: {
+  search?: string;
+  action_type?: string;
+  entity_type?: string;
+  actor_role?: string;
+  limit?: number;
+  offset?: number;
+}) {
+  const conditions: string[] = [];
+  const params: any[] = [];
+  let idx = 1;
+
+  if (options?.search) {
+    conditions.push(`(description ILIKE $${idx} OR COALESCE(actor_name, '') ILIKE $${idx} OR COALESCE(entity_ref, '') ILIKE $${idx} OR action_type ILIKE $${idx})`);
+    params.push(`%${options.search}%`);
+    idx++;
+  }
+  if (options?.action_type && options.action_type !== 'all') {
+    conditions.push(`action_type = $${idx++}`);
+    params.push(options.action_type);
+  }
+  if (options?.entity_type && options.entity_type !== 'all') {
+    conditions.push(`entity_type = $${idx++}`);
+    params.push(options.entity_type);
+  }
+  if (options?.actor_role && options.actor_role !== 'all') {
+    conditions.push(`actor_role = $${idx++}`);
+    params.push(options.actor_role);
+  }
+
+  const where = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+  const limit = Math.min(options?.limit || 100, 500);
+  const offset = options?.offset || 0;
+
+  const [countRes, rowsRes] = await Promise.all([
+    query(`SELECT COUNT(*)::int AS total FROM activity_logs ${where}`, params),
+    query(
+      `SELECT id, actor_id, actor_name, actor_role, action_type, entity_type, entity_id, entity_ref, description, metadata, ip_address, created_at
+       FROM activity_logs ${where}
+       ORDER BY created_at DESC
+       LIMIT $${idx++} OFFSET $${idx++}`,
+      [...params, limit, offset]
+    )
+  ]);
+
+  return {
+    total: countRes.rows[0]?.total || 0,
+    logs: rowsRes.rows.map(r => ({
+      ...r,
+      created_at: new Date(r.created_at).toISOString(),
+    }))
+  };
+}
+
+export async function pgDeleteActivityLogs(ids: number[]) {
+  if (!ids.length) return 0;
+  const res = await query('DELETE FROM activity_logs WHERE id = ANY($1)', [ids]);
+  return res.rowCount ?? 0;
+}
+
+/* ==================== UNIVERSAL TRASH ==================== */
+export async function pgGetTrashTableItems(itemType?: string, search?: string) {
+  const conditions: string[] = [];
+  const params: any[] = [];
+  let idx = 1;
+  if (itemType && itemType !== 'all') {
+    conditions.push(`item_type = $${idx++}`);
+    params.push(itemType);
+  }
+  if (search) {
+    conditions.push(`(COALESCE(item_identifier, '') ILIKE $${idx} OR COALESCE(item_title, '') ILIKE $${idx} OR COALESCE(item_summary, '') ILIKE $${idx})`);
+    params.push(`%${search}%`);
+    idx++;
+  }
+  const where = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+  const res = await query(
+    `SELECT id, item_type, item_id, item_identifier, item_title, item_summary, payload, deleted_by, deleted_by_name, deleted_at
+     FROM trash ${where}
+     ORDER BY deleted_at DESC`,
+    params
+  );
+  return res.rows.map(r => ({
+    ...r,
+    deleted_at: new Date(r.deleted_at).toISOString(),
+  }));
+}
+
+export async function pgAddTrashItem(item: {
+  item_type: string;
+  item_id: number;
+  item_identifier?: string | null;
+  item_title?: string | null;
+  item_summary?: string | null;
+  payload?: any;
+  deleted_by?: number | null;
+  deleted_by_name?: string | null;
+}) {
+  const res = await query(
+    `INSERT INTO trash (item_type, item_id, item_identifier, item_title, item_summary, payload, deleted_by, deleted_by_name, deleted_at)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NOW())
+     RETURNING *`,
+    [
+      item.item_type,
+      item.item_id,
+      item.item_identifier ?? null,
+      item.item_title ?? null,
+      item.item_summary ?? null,
+      item.payload ? JSON.stringify(item.payload) : null,
+      item.deleted_by ?? null,
+      item.deleted_by_name ?? null,
+    ]
+  );
+  return res.rows[0];
+}
+
+export async function pgRestoreTrashTableItem(trashId: number): Promise<boolean> {
+  const res = await query('SELECT * FROM trash WHERE id = $1', [trashId]);
+  if (!res.rows[0]) return false;
+  const item = res.rows[0];
+
+  if (item.item_type === 'order') {
+    await query('UPDATE orders SET deleted_at = NULL WHERE id = $1', [item.item_id]);
+  } else if (item.payload) {
+    try {
+      const p = JSON.parse(item.payload);
+      if (item.item_type === 'category' && p.name) {
+        await query(
+          `INSERT INTO categories (id, parent_id, name, name_en, name_rw, icon, image)
+           VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT (id) DO NOTHING`,
+          [p.id ?? item.item_id, p.parent_id ?? null, p.name, p.name_en ?? p.name, p.name_rw ?? p.name, p.icon ?? 'fas fa-box', p.image ?? null]
+        );
+      } else if (item.item_type === 'product' && p.name) {
+        await query(
+          `INSERT INTO products (id, category_id, name, brand, sku, short_description, description, price, discount_price, image, stock, status, is_featured, is_new)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) ON CONFLICT (id) DO NOTHING`,
+          [p.id ?? item.item_id, p.category_id ?? null, p.name, p.brand ?? '', p.sku ?? '', p.short_description ?? '', p.description ?? '', p.price ?? 0, p.discount_price ?? null, p.image ?? 'default_product.jpg', p.stock ?? 0, p.status ?? 'active', !!p.is_featured, !!p.is_new]
+        );
+      } else if (item.item_type === 'coupon' && p.code) {
+        await query(
+          `INSERT INTO coupons (id, code, discount_type, discount_value, expiry_date, is_active)
+           VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (id) DO NOTHING`,
+          [p.id ?? item.item_id, p.code, p.discount_type ?? 'percentage', p.discount_value ?? 0, p.expiry_date ?? null, p.is_active ?? true]
+        );
+      }
+    } catch (err) {
+      console.warn('Payload restore skipped:', (err as Error).message);
+    }
+  }
+
+  await query('DELETE FROM trash WHERE id = $1', [trashId]);
+  return true;
+}
+
+export async function pgDeleteTrashTableItem(trashId: number): Promise<boolean> {
+  const res = await query('DELETE FROM trash WHERE id = $1', [trashId]);
+  return (res.rowCount ?? 0) > 0;
+}
+
+export async function pgEmptyTrashSection(itemType?: string): Promise<number> {
+  if (itemType && itemType !== 'all') {
+    const res = await query('DELETE FROM trash WHERE item_type = $1', [itemType]);
+    return res.rowCount ?? 0;
+  }
+  const res = await query('DELETE FROM trash');
+  return res.rowCount ?? 0;
+}
+
+/* ==================== ORDER CANCEL WITH ACTOR ==================== */
+export async function pgCancelOrder(
+  orderId: number,
+  reason: string,
+  actor: { id?: number | null; name: string; role: string }
+): Promise<Order | null> {
+  const res = await query(
+    `UPDATE orders
+     SET status = 'Cancelled',
+         cancel_reason = $1,
+         cancelled_at = NOW(),
+         cancelled_by = $2,
+         cancelled_by_name = $3,
+         cancelled_by_role = $4
+     WHERE id = $5
+     RETURNING order_number`,
+    [reason || 'Cancelled', actor.id ?? null, actor.name, actor.role, orderId]
+  );
+  if (!res.rows[0]) return null;
+  return pgGetOrderByNumber(res.rows[0].order_number);
+}
+
+/* ==================== STAFF / ROLES / SUPPORT / PAYMENTS ==================== */
+export async function pgCreateStaff(data: {
+  first_name: string;
+  last_name: string;
+  email: string;
+  phone?: string;
+  password: string;
+  role: string;
+}) {
+  const hashed = await hashPassword(data.password);
+  const res = await query(
+    `INSERT INTO users (first_name, last_name, email, phone, password, role)
+     VALUES ($1, $2, $3, NULLIF($4, ''), $5, $6)
+     RETURNING id, first_name, last_name, email, phone, role, created_at`,
+    [data.first_name.trim(), data.last_name.trim(), data.email.trim().toLowerCase(), (data.phone || '').trim(), hashed, data.role]
+  );
+  return res.rows[0];
+}
+
+export async function pgUpdateStaff(
+  id: number,
+  data: { role?: string; first_name?: string; last_name?: string; phone?: string; password?: string }
+) {
+  let hash: string | null = null;
+  if (data.password && data.password.trim()) {
+    hash = await hashPassword(data.password.trim());
+  }
+  const res = await query(
+    `UPDATE users SET
+      role = COALESCE($1, role),
+      first_name = COALESCE($2, first_name),
+      last_name = COALESCE($3, last_name),
+      phone = COALESCE($4, phone),
+      password = COALESCE($5, password)
+     WHERE id = $6
+     RETURNING id, first_name, last_name, email, phone, role, created_at`,
+    [data.role ?? null, data.first_name ?? null, data.last_name ?? null, data.phone ?? null, hash, id]
+  );
+  return res.rows[0] || null;
+}
+
+export async function pgDeleteUser(id: number): Promise<boolean> {
+  const res = await query('DELETE FROM users WHERE id = $1', [id]);
+  return (res.rowCount ?? 0) > 0;
+}
+
+export async function pgUpdateSupportTicket(id: number, status: string) {
+  const res = await query(
+    'UPDATE support_tickets SET status = $1 WHERE id = $2 RETURNING *',
+    [status, id]
+  );
+  return res.rows[0] || null;
+}
+
+export async function pgDeleteSupportTicket(id: number): Promise<boolean> {
+  const res = await query('DELETE FROM support_tickets WHERE id = $1', [id]);
+  return (res.rowCount ?? 0) > 0;
+}
+
+export async function pgDeletePayment(id: number): Promise<boolean> {
+  const res = await query('DELETE FROM payments WHERE id = $1', [id]);
+  return (res.rowCount ?? 0) > 0;
 }

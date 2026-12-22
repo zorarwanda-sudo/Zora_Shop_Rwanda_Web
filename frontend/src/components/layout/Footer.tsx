@@ -114,7 +114,7 @@ export function Footer() {
           <i className="fas fa-search"></i>
           <span>Products</span>
         </Link>
-        <Link href="/user?tab=wishlist" className="mobile-nav-item">
+        <Link href="/favorites" className={`mobile-nav-item ${pathname === '/favorites' ? 'active' : ''}`}>
           <div style={{ position: 'relative', display: 'inline-block' }}>
             <i className="fas fa-heart"></i>
             <span className="cart-badge" style={{ top: '-6px', right: '-10px' }} id="mobileWishlistCount">

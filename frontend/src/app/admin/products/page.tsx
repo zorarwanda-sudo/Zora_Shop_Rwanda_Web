@@ -482,12 +482,21 @@ function AdminProductsContent() {
                             <i className="fas fa-palette"></i>
                           </button>
 
-                          {/* Edit Product Modal Button */}
+                          {/* Full Edit Product Page */}
+                          <Link
+                            href={`/admin/products/${prod.id}/edit`}
+                            className="btn btn-primary shadow-sm"
+                            title="Full Edit (SEO, Brand, SKU, Categories)"
+                          >
+                            <i className="fas fa-sliders-h"></i>
+                          </Link>
+
+                          {/* Quick Edit Product Modal Button */}
                           <button
                             type="button"
                             onClick={() => openEditModal(prod)}
                             className="btn btn-info text-white shadow-sm"
-                            title="Edit Product"
+                            title="Quick Edit Product"
                           >
                             <i className="fas fa-edit"></i>
                           </button>

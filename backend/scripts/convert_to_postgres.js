@@ -1,7 +1,15 @@
 const fs = require('fs');
 const path = require('path');
 
-const inputFile = path.join(__dirname, '..', 'zora_shop.sql');
+// Use the newest dump inside backend/ when available. The legacy dump
+// remains supported as a fallback for older checkouts.
+const newBackendDump = path.join(__dirname, '..', 'database-new.sql');
+const repositoryRootDump = path.join(__dirname, '..', '..', 'database-new.sql');
+const inputFile = fs.existsSync(newBackendDump)
+  ? newBackendDump
+  : fs.existsSync(repositoryRootDump)
+  ? repositoryRootDump
+  : path.join(__dirname, '..', 'zora_shop.sql');
 const outputFile = path.join(__dirname, '..', 'data', 'postgres_setup.sql');
 
 console.log('Reading MySQL dump:', inputFile);
@@ -13,12 +21,14 @@ const booleanColumns = {
   delivery_methods: ['is_active'],
   orders: ['restocked', 'stock_deducted'],
   products: ['is_featured', 'is_new'],
+  product_images: ['is_gallery'],
   user_notifications: ['is_read']
 };
 
 const tableColumns = {
+  activity_logs: ['id', 'actor_id', 'actor_name', 'actor_role', 'action_type', 'entity_type', 'entity_id', 'entity_ref', 'description', 'metadata', 'ip_address', 'created_at'],
   admin_notifications: ['id', 'message', 'link', 'is_read', 'created_at'],
-  categories: ['id', 'parent_id', 'name', 'icon', 'image'],
+  categories: ['id', 'parent_id', 'name', 'name_en', 'name_rw', 'icon', 'image'],
   coupons: ['id', 'product_id', 'code', 'discount_type', 'discount_value', 'expiry_date', 'is_active', 'created_at'],
   delivery_methods: ['id', 'name', 'price', 'is_active', 'created_at'],
   kigali_streets: ['id', 'code', 'name', 'district', 'district_id', 'sector', 'sector_id', 'area', 'fee', 'created_at'],
@@ -28,7 +38,8 @@ const tableColumns = {
     'shipping_zip', 'shipping_country', 'shipping_method', 'delivery_method_id', 'payment_method',
     'status', 'delivery_deadline', 'restocked', 'created_at', 'order_notes',
     'shipping_province', 'shipping_district', 'shipping_sector', 'shipping_cell', 'shipping_village',
-    'shipping_gate', 'deleted_at', 'delivery_proof', 'stock_deducted', 'delivered_by'
+    'shipping_gate', 'deleted_at', 'delivery_proof', 'stock_deducted', 'delivered_by',
+    'cancel_reason', 'cancelled_at', 'cancelled_by', 'cancelled_by_name', 'cancelled_by_role'
   ],
   order_items: ['id', 'order_id', 'product_id', 'size', 'color', 'quantity', 'price'],
   pages: ['id', 'title', 'subtitle', 'slug', 'content', 'banner_image', 'created_at', 'updated_at'],
@@ -36,15 +47,16 @@ const tableColumns = {
   products: [
     'id', 'category_id', 'name', 'brand', 'sku', 'short_description', 'description', 'price',
     'discount_expiry', 'discount_price', 'image', 'stock', 'base_stock', 'rating', 'is_featured',
-    'is_new', 'status', 'created_at', 'tags', 'sizes', 'colors'
+    'is_new', 'status', 'created_by', 'created_at', 'tags', 'sizes', 'colors'
   ],
   product_categories: ['product_id', 'category_id'],
-  product_images: ['id', 'product_id', 'color_name', 'sizes', 'image_path', 'created_at', 'price'],
+  product_images: ['id', 'product_id', 'variant_name', 'color_name', 'sizes', 'image_path', 'created_at', 'price', 'stock', 'is_gallery'],
   product_inventory: ['id', 'product_id', 'color_name', 'size_name', 'price', 'stock', 'created_at', 'updated_at'],
   product_reviews: ['id', 'product_id', 'user_id', 'rating', 'comment', 'created_at'],
   rwanda_locations: ['id', 'type', 'parent_id', 'name', 'delivery_fee'],
   settings: ['id', 'setting_key', 'setting_value'],
   support_tickets: ['id', 'user_id', 'customer_name', 'customer_email', 'subject', 'message', 'status', 'created_at'],
+  trash: ['id', 'item_type', 'item_id', 'item_identifier', 'item_title', 'item_summary', 'payload', 'deleted_by', 'deleted_by_name', 'deleted_at'],
   users: ['id', 'first_name', 'last_name', 'email', 'password', 'role', 'created_at', 'profile_picture', 'reset_token', 'reset_expires', 'phone'],
   user_notifications: ['id', 'user_id', 'message', 'link', 'expires_at', 'is_read', 'created_at'],
   wishlist: ['id', 'user_id', 'product_id', 'created_at']
@@ -57,6 +69,8 @@ const ddl = `
 -- ========================================================
 
 -- Drop tables if re-running
+DROP TABLE IF EXISTS activity_logs CASCADE;
+DROP TABLE IF EXISTS trash CASCADE;
 DROP TABLE IF EXISTS wishlist CASCADE;
 DROP TABLE IF EXISTS user_notifications CASCADE;
 DROP TABLE IF EXISTS admin_notifications CASCADE;
@@ -66,6 +80,7 @@ DROP TABLE IF EXISTS order_items CASCADE;
 DROP TABLE IF EXISTS orders CASCADE;
 DROP TABLE IF EXISTS product_inventory CASCADE;
 DROP TABLE IF EXISTS product_images CASCADE;
+DROP TABLE IF EXISTS product_categories CASCADE;
 DROP TABLE IF EXISTS product_reviews CASCADE;
 DROP TABLE IF EXISTS products CASCADE;
 DROP TABLE IF EXISTS coupons CASCADE;
@@ -97,6 +112,8 @@ CREATE TABLE categories (
   id SERIAL PRIMARY KEY,
   parent_id INT,
   name VARCHAR(100) NOT NULL,
+  name_en VARCHAR(100),
+  name_rw VARCHAR(100),
   icon VARCHAR(50) DEFAULT 'fas fa-box',
   image VARCHAR(255)
 );
@@ -117,7 +134,7 @@ CREATE TABLE coupons (
   code VARCHAR(50) NOT NULL UNIQUE,
   discount_type VARCHAR(20) DEFAULT 'percentage',
   discount_value DECIMAL(10,2) NOT NULL,
-  expiry_date DATE,
+  expiry_date TIMESTAMP,
   is_active BOOLEAN DEFAULT TRUE,
   created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 );
@@ -141,6 +158,7 @@ CREATE TABLE products (
   is_featured BOOLEAN DEFAULT FALSE,
   is_new BOOLEAN DEFAULT FALSE,
   status VARCHAR(50) NOT NULL DEFAULT 'active',
+  created_by INT,
   created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
   tags TEXT DEFAULT '',
   sizes TEXT,
@@ -157,11 +175,14 @@ CREATE TABLE product_categories (
 CREATE TABLE product_images (
   id SERIAL PRIMARY KEY,
   product_id INT,
-  color_name VARCHAR(50) NOT NULL,
+  variant_name VARCHAR(150),
+  color_name VARCHAR(100) NOT NULL,
   sizes TEXT,
   image_path VARCHAR(255) NOT NULL,
   created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
-  price DECIMAL(10,2)
+  price DECIMAL(10,2),
+  stock INT,
+  is_gallery BOOLEAN DEFAULT FALSE
 );
 
 -- 7. Product Inventory
@@ -218,7 +239,12 @@ CREATE TABLE orders (
   deleted_at TIMESTAMP,
   delivery_proof VARCHAR(255),
   stock_deducted BOOLEAN DEFAULT FALSE,
-  delivered_by INT
+  delivered_by INT,
+  cancel_reason VARCHAR(255),
+  cancelled_at TIMESTAMP,
+  cancelled_by INT,
+  cancelled_by_name VARCHAR(150),
+  cancelled_by_role VARCHAR(50)
 );
 
 -- 10. Order Items
@@ -328,7 +354,40 @@ CREATE TABLE rwanda_locations (
   delivery_fee DECIMAL(10,2)
 );
 
+-- 20. Activity Logs
+CREATE TABLE activity_logs (
+  id SERIAL PRIMARY KEY,
+  actor_id INT,
+  actor_name VARCHAR(150),
+  actor_role VARCHAR(50) NOT NULL DEFAULT 'guest',
+  action_type VARCHAR(80) NOT NULL,
+  entity_type VARCHAR(50),
+  entity_id INT,
+  entity_ref VARCHAR(120),
+  description TEXT NOT NULL,
+  metadata TEXT,
+  ip_address VARCHAR(45),
+  created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+-- 21. Trash
+CREATE TABLE trash (
+  id SERIAL PRIMARY KEY,
+  item_type VARCHAR(50) NOT NULL,
+  item_id INT NOT NULL,
+  item_identifier VARCHAR(100),
+  item_title VARCHAR(255),
+  item_summary TEXT,
+  payload TEXT,
+  deleted_by INT,
+  deleted_by_name VARCHAR(150),
+  deleted_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+);
+
 -- Performance Indexes
+CREATE INDEX idx_activity_logs_created ON activity_logs(created_at DESC);
+CREATE INDEX idx_activity_logs_actor ON activity_logs(actor_id);
+CREATE INDEX idx_trash_type ON trash(item_type);
 CREATE INDEX idx_products_category ON products(category_id);
 CREATE INDEX idx_orders_user ON orders(user_id);
 CREATE INDEX idx_orders_status ON orders(status);
@@ -514,7 +573,9 @@ const insertionOrder = [
   'user_notifications',
   'wishlist',
   'product_reviews',
-  'support_tickets'
+  'support_tickets',
+  'activity_logs',
+  'trash'
 ];
 
 let orderedInserts = [];
@@ -541,7 +602,9 @@ const sequences = [
   'admin_notifications',
   'user_notifications',
   'pages',
-  'kigali_streets'
+  'kigali_streets',
+  'activity_logs',
+  'trash'
 ];
 
 let seqSql = '\n-- Reset Sequences for SERIAL columns to match imported IDs\n';

@@ -17,11 +17,25 @@ import {
   pgGetPayments,
   pgGetUsers,
   pgGetAdminNotifications,
+  pgClearAdminNotifications,
+  pgGetActivityLogs,
+  pgDeleteActivityLogs,
+  pgLogActivity,
+  pgGetTrashTableItems,
+  pgRestoreTrashTableItem,
+  pgDeleteTrashTableItem,
+  pgEmptyTrashSection,
+  pgCreateStaff,
+  pgUpdateStaff,
+  pgDeleteUser,
+  pgUpdateSupportTicket,
+  pgDeleteSupportTicket,
+  pgDeletePayment,
 } from '../db/postgres-db';
 import { isDatabaseConfigured, testConnection, query } from '../db/postgres';
 import { withCache } from '../db/cache';
 import { SEED_USERS } from '../data/seed';
-import { attachUser, requireRole } from '../middleware/auth';
+import { attachUser, requireRole, AuthenticatedRequest } from '../middleware/auth';
 
 const router = Router();
 
@@ -53,10 +67,21 @@ router.get('/stats', async (req: Request, res: Response) => {
 });
 
 // PUT /api/admin/settings
-router.put('/settings', async (req: Request, res: Response) => {
+router.put('/settings', async (req: AuthenticatedRequest, res: Response) => {
   try {
     const body = req.body;
     const updated = await updateStoreSettings(body);
+    if (isDatabaseConfigured()) {
+      await pgLogActivity({
+        actor_id: req.user?.id,
+        actor_name: req.user ? `${req.user.first_name} ${req.user.last_name}` : 'Admin',
+        actor_role: req.user?.role || 'admin',
+        action_type: 'update_settings',
+        entity_type: 'settings',
+        description: `Updated store settings (${Object.keys(body || {}).slice(0, 8).join(', ')})`,
+        ip_address: req.ip,
+      });
+    }
     return res.json({ status: 'success', settings: updated });
   } catch (err: any) {
     return res.status(500).json({ status: 'error', message: err.message });
@@ -122,6 +147,34 @@ router.get('/support', async (req: Request, res: Response) => {
   }
 });
 
+// PATCH /api/admin/support/:id
+router.patch('/support/:id', async (req: Request, res: Response) => {
+  try {
+    if (!isDatabaseConfigured()) {
+      return res.status(503).json({ status: 'error', message: 'Database required.' });
+    }
+    const status = String(req.body.status || 'Open');
+    const updated = await pgUpdateSupportTicket(Number(req.params.id), status);
+    if (!updated) return res.status(404).json({ status: 'error', message: 'Ticket not found.' });
+    return res.json({ status: 'success', ticket: updated });
+  } catch (err: any) {
+    return res.status(500).json({ status: 'error', message: err.message });
+  }
+});
+
+// DELETE /api/admin/support/:id
+router.delete('/support/:id', async (req: Request, res: Response) => {
+  try {
+    if (!isDatabaseConfigured()) {
+      return res.status(503).json({ status: 'error', message: 'Database required.' });
+    }
+    const ok = await pgDeleteSupportTicket(Number(req.params.id));
+    return res.json({ status: 'success', deleted: ok });
+  } catch (err: any) {
+    return res.status(500).json({ status: 'error', message: err.message });
+  }
+});
+
 // GET /api/admin/payments
 router.get('/payments', async (req: Request, res: Response) => {
   try {
@@ -150,6 +203,29 @@ router.get('/payments', async (req: Request, res: Response) => {
   }
 });
 
+// DELETE /api/admin/payments/:id
+router.delete('/payments/:id', async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    if (!isDatabaseConfigured()) {
+      return res.status(503).json({ status: 'error', message: 'Database required.' });
+    }
+    const ok = await pgDeletePayment(Number(req.params.id));
+    await pgLogActivity({
+      actor_id: req.user?.id,
+      actor_name: req.user ? `${req.user.first_name} ${req.user.last_name}` : 'Admin',
+      actor_role: req.user?.role || 'admin',
+      action_type: 'delete_payment',
+      entity_type: 'payment',
+      entity_id: Number(req.params.id),
+      description: `Deleted payment record #${req.params.id}`,
+      ip_address: req.ip,
+    });
+    return res.json({ status: 'success', deleted: ok });
+  } catch (err: any) {
+    return res.status(500).json({ status: 'error', message: err.message });
+  }
+});
+
 // GET /api/admin/roles
 router.get('/roles', async (req: Request, res: Response) => {
   try {
@@ -158,6 +234,127 @@ router.get('/roles', async (req: Request, res: Response) => {
       return res.json({ status: 'success', users });
     }
     return res.json({ status: 'success', users: SEED_USERS });
+  } catch (err: any) {
+    return res.status(500).json({ status: 'error', message: err.message });
+  }
+});
+
+// POST /api/admin/roles (add staff / admin / data_entry / store_manager / rider)
+router.post('/roles', async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    if (req.user?.role !== 'admin') {
+      return res.status(403).json({ status: 'error', message: 'Only admins can manage staff accounts.' });
+    }
+    const { first_name, last_name, email, phone, password, role } = req.body;
+    const allowedRoles = ['admin', 'store_manager', 'rider', 'data_entry', 'user'];
+    if (!first_name || !last_name || !email || !password || !allowedRoles.includes(role)) {
+      return res.status(400).json({ status: 'error', message: 'Name, email, password, and valid role are required.' });
+    }
+    const created = await pgCreateStaff({ first_name, last_name, email, phone, password, role });
+    await pgLogActivity({
+      actor_id: req.user.id,
+      actor_name: `${req.user.first_name} ${req.user.last_name}`,
+      actor_role: req.user.role,
+      action_type: 'add_staff',
+      entity_type: 'user',
+      entity_id: created.id,
+      entity_ref: created.email,
+      description: `Added staff account ${created.email} with role ${role}`,
+      ip_address: req.ip,
+    });
+    return res.status(201).json({ status: 'success', user: created });
+  } catch (err: any) {
+    return res.status(500).json({ status: 'error', message: err.message });
+  }
+});
+
+// PATCH /api/admin/roles/:id
+router.patch('/roles/:id', async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    if (req.user?.role !== 'admin') {
+      return res.status(403).json({ status: 'error', message: 'Only admins can update staff roles.' });
+    }
+    const targetId = Number(req.params.id);
+    const { role, first_name, last_name, phone, password } = req.body;
+    const allowedRoles = ['admin', 'store_manager', 'rider', 'data_entry', 'user'];
+    if (role !== undefined && !allowedRoles.includes(role)) {
+      return res.status(400).json({ status: 'error', message: 'Invalid role.' });
+    }
+    const updated = await pgUpdateStaff(targetId, { role, first_name, last_name, phone, password });
+    if (!updated) return res.status(404).json({ status: 'error', message: 'User not found.' });
+    await pgLogActivity({
+      actor_id: req.user.id,
+      actor_name: `${req.user.first_name} ${req.user.last_name}`,
+      actor_role: req.user.role,
+      action_type: 'update_staff',
+      entity_type: 'user',
+      entity_id: updated.id,
+      entity_ref: updated.email,
+      description: `Updated account ${updated.email} (role: ${updated.role})`,
+      ip_address: req.ip,
+    });
+    return res.json({ status: 'success', user: updated });
+  } catch (err: any) {
+    return res.status(500).json({ status: 'error', message: err.message });
+  }
+});
+
+// DELETE /api/admin/roles/:id
+router.delete('/roles/:id', async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    if (req.user?.role !== 'admin') {
+      return res.status(403).json({ status: 'error', message: 'Only admins can delete accounts.' });
+    }
+    const targetId = Number(req.params.id);
+    if (targetId === req.user.id) {
+      return res.status(400).json({ status: 'error', message: 'You cannot delete your own account.' });
+    }
+    const ok = await pgDeleteUser(targetId);
+    await pgLogActivity({
+      actor_id: req.user.id,
+      actor_name: `${req.user.first_name} ${req.user.last_name}`,
+      actor_role: req.user.role,
+      action_type: 'delete_user',
+      entity_type: 'user',
+      entity_id: targetId,
+      description: `Deleted user account #${targetId}`,
+      ip_address: req.ip,
+    });
+    return res.json({ status: 'success', deleted: ok });
+  } catch (err: any) {
+    return res.status(500).json({ status: 'error', message: err.message });
+  }
+});
+
+// GET /api/admin/activity-logs
+router.get('/activity-logs', async (req: Request, res: Response) => {
+  try {
+    if (!isDatabaseConfigured()) {
+      return res.json({ status: 'success', total: 0, logs: [] });
+    }
+    const result = await pgGetActivityLogs({
+      search: (req.query.search as string) || undefined,
+      action_type: (req.query.action_type as string) || undefined,
+      entity_type: (req.query.entity_type as string) || undefined,
+      actor_role: (req.query.actor_role as string) || undefined,
+      limit: req.query.limit ? Number(req.query.limit) : 100,
+      offset: req.query.offset ? Number(req.query.offset) : 0,
+    });
+    return res.json({ status: 'success', ...result });
+  } catch (err: any) {
+    return res.status(500).json({ status: 'error', message: err.message });
+  }
+});
+
+// DELETE /api/admin/activity-logs
+router.delete('/activity-logs', async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    if (req.user?.role !== 'admin') {
+      return res.status(403).json({ status: 'error', message: 'Only admins can delete activity logs.' });
+    }
+    const ids = Array.isArray(req.body?.ids) ? req.body.ids.map(Number).filter(Boolean) : [];
+    const deleted = await pgDeleteActivityLogs(ids);
+    return res.json({ status: 'success', deleted });
   } catch (err: any) {
     return res.status(500).json({ status: 'error', message: err.message });
   }
@@ -187,21 +384,40 @@ router.get('/notifications', async (req: Request, res: Response) => {
   }
 });
 
+// DELETE /api/admin/notifications
+router.delete('/notifications', async (req: Request, res: Response) => {
+  try {
+    if (!isDatabaseConfigured()) {
+      return res.json({ status: 'success', cleared: 0 });
+    }
+    const cleared = await pgClearAdminNotifications();
+    return res.json({ status: 'success', cleared });
+  } catch (err: any) {
+    return res.status(500).json({ status: 'error', message: err.message });
+  }
+});
+
 // GET /api/admin/trash
 router.get('/trash', async (req: Request, res: Response) => {
   try {
     const search = (req.query.search as string) || undefined;
     const status = (req.query.status as string) || undefined;
+    const type = (req.query.type as string) || undefined;
 
-    const [allOrders, stats] = await Promise.all([
+    const [allOrders, stats, trashItems] = await Promise.all([
       getOrders({ isTrash: true, search, status }),
       getTrashStats(),
+      isDatabaseConfigured() ? pgGetTrashTableItems(type, search) : Promise.resolve([]),
     ]);
 
     return res.json({
       status: 'success',
       items: allOrders,
-      stats,
+      trashItems,
+      stats: {
+        ...stats,
+        total_records: trashItems.length,
+      },
     });
   } catch (err: any) {
     return res.status(500).json({ status: 'error', message: err.message });
@@ -211,7 +427,7 @@ router.get('/trash', async (req: Request, res: Response) => {
 // POST /api/admin/trash
 router.post('/trash', async (req: Request, res: Response) => {
   try {
-    const { action, id, ids } = req.body;
+    const { action, id, ids, item_type } = req.body;
 
     if (!action) {
       return res.status(400).json({ status: 'error', message: 'Action is required' });
@@ -225,6 +441,37 @@ router.post('/trash', async (req: Request, res: Response) => {
     if (action === 'permanent_delete' && id) {
       const ok = await permanentDeleteOrder(Number(id));
       return res.json({ status: 'success', deleted: ok });
+    }
+
+    if (action === 'restore_trash_item' && id) {
+      const ok = await pgRestoreTrashTableItem(Number(id));
+      return res.json({ status: 'success', restored: ok });
+    }
+
+    if (action === 'permanent_delete_trash_item' && id) {
+      const ok = await pgDeleteTrashTableItem(Number(id));
+      return res.json({ status: 'success', deleted: ok });
+    }
+
+    if (action === 'bulk_restore_trash_items' && Array.isArray(ids)) {
+      let count = 0;
+      for (const tid of ids.map(Number)) {
+        if (await pgRestoreTrashTableItem(tid)) count++;
+      }
+      return res.json({ status: 'success', count, message: `Restored ${count} item(s)` });
+    }
+
+    if (action === 'bulk_permanent_delete_trash_items' && Array.isArray(ids)) {
+      let count = 0;
+      for (const tid of ids.map(Number)) {
+        if (await pgDeleteTrashTableItem(tid)) count++;
+      }
+      return res.json({ status: 'success', count, message: `Deleted ${count} item(s)` });
+    }
+
+    if (action === 'empty_section') {
+      const count = await pgEmptyTrashSection(item_type);
+      return res.json({ status: 'success', count, message: `Emptied ${count} item(s)` });
     }
 
     if (action === 'restore_all') {
@@ -252,7 +499,11 @@ router.post('/trash', async (req: Request, res: Response) => {
 router.delete('/trash', async (req: Request, res: Response) => {
   try {
     const deletedCount = await emptyTrash();
-    return res.json({ status: 'success', message: `Purged ${deletedCount} items from trash.` });
+    const deletedRecords = isDatabaseConfigured() ? await pgEmptyTrashSection() : 0;
+    return res.json({
+      status: 'success',
+      message: `Purged ${deletedCount} order(s) and ${deletedRecords} trash record(s).`,
+    });
   } catch (err: any) {
     return res.status(500).json({ status: 'error', message: err.message });
   }

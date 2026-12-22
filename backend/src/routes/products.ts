@@ -1,10 +1,60 @@
 import { Router, Request, Response } from 'express';
 import { getProducts, getProductById, saveProduct, deleteProduct } from '../db/db';
-import { pgGetProductColors, pgAddProductColor, pgDeleteProductColor } from '../db/postgres-db';
+import {
+  pgGetProductColors,
+  pgAddProductColor,
+  pgUpdateProductColor,
+  pgDeleteProductColor,
+  pgSetPrimaryProductImage,
+  pgSearchSuggestions,
+  pgCheckDuplicateProduct,
+  pgLogActivity,
+  pgAddTrashItem,
+} from '../db/postgres-db';
 import { getSessionUser } from '../utils/sessions';
-import { query } from '../db/postgres';
+import { query, isDatabaseConfigured } from '../db/postgres';
 
 const router = Router();
+
+// GET /api/products/suggestions?q=...
+router.get('/suggestions', async (req: Request, res: Response) => {
+  try {
+    const q = typeof req.query.q === 'string' ? req.query.q : '';
+    const includeDraftsRequested = req.query.includeDrafts === 'true';
+    let includeDrafts = false;
+    if (includeDraftsRequested) {
+      const user = await getSessionUser(req);
+      includeDrafts = !!user && ['admin', 'store_manager', 'data_entry'].includes(user.role);
+    }
+    if (!q.trim()) return res.json({ status: 'success', suggestions: [] });
+    if (isDatabaseConfigured()) {
+      const suggestions = await pgSearchSuggestions(q, includeDrafts);
+      return res.json({ status: 'success', suggestions });
+    }
+    const result = await getProducts({ search: q, limit: 8, status: includeDrafts ? 'all' : 'active' });
+    return res.json({ status: 'success', suggestions: result.products });
+  } catch (err: any) {
+    return res.status(500).json({ status: 'error', message: err.message });
+  }
+});
+
+// GET /api/products/check-duplicate?name=...&sku=...&excludeId=...
+router.get('/check-duplicate', async (req: Request, res: Response) => {
+  try {
+    const user = await getSessionUser(req);
+    if (!user || !['admin', 'store_manager', 'data_entry'].includes(user.role)) {
+      return res.status(user ? 403 : 401).json({ status: 'error', message: 'Not authorized.' });
+    }
+    const name = typeof req.query.name === 'string' ? req.query.name : '';
+    const sku = typeof req.query.sku === 'string' ? req.query.sku : undefined;
+    const excludeId = req.query.excludeId ? Number(req.query.excludeId) : undefined;
+    if (!isDatabaseConfigured()) return res.json({ status: 'success', duplicate: false, matches: [] });
+    const check = await pgCheckDuplicateProduct(name, sku, excludeId);
+    return res.json({ status: 'success', ...check });
+  } catch (err: any) {
+    return res.status(500).json({ status: 'error', message: err.message });
+  }
+});
 
 // GET /api/products
 router.get('/', async (req: Request, res: Response) => {
@@ -46,7 +96,7 @@ router.get('/', async (req: Request, res: Response) => {
 router.post('/', async (req: Request, res: Response) => {
   try {
     const user = await getSessionUser(req);
-    if (!user || !['admin', 'store_manager'].includes(user.role)) {
+    if (!user || !['admin', 'store_manager', 'data_entry'].includes(user.role)) {
       return res.status(user ? 403 : 401).json({
         status: 'error',
         message: 'You are not allowed to create products.',
@@ -61,7 +111,20 @@ router.post('/', async (req: Request, res: Response) => {
       return res.status(400).json({ status: 'error', message: 'Invalid product status.' });
     }
 
-    const product = await saveProduct(body);
+    const product = await saveProduct({ ...body, created_by: user.id });
+    if (isDatabaseConfigured()) {
+      await pgLogActivity({
+        actor_id: user.id,
+        actor_name: `${user.first_name} ${user.last_name}`,
+        actor_role: user.role,
+        action_type: 'add_product',
+        entity_type: 'product',
+        entity_id: product.id,
+        entity_ref: product.sku || String(product.id),
+        description: `Created product "${product.name}"`,
+        ip_address: req.ip,
+      });
+    }
     return res.json({ status: 'success', product });
   } catch (err: any) {
     return res.status(500).json({ status: 'error', message: err.message });
@@ -146,7 +209,7 @@ router.post('/:id/colors', async (req: Request, res: Response) => {
       });
     }
 
-    const { color_name, image_path, price } = req.body;
+    const { color_name, image_path, price, variant_name, sizes, stock, is_gallery } = req.body;
     if (!color_name || !image_path) {
       return res.status(400).json({ status: 'error', message: 'Color name and image are required.' });
     }
@@ -155,9 +218,42 @@ router.post('/:id/colors', async (req: Request, res: Response) => {
       Number(req.params.id),
       color_name,
       image_path,
-      price ? Number(price) : undefined
+      price ? Number(price) : undefined,
+      { variant_name, sizes, stock: stock !== undefined && stock !== '' ? Number(stock) : null, is_gallery: !!is_gallery }
     );
     return res.json({ status: 'success', color: created });
+  } catch (err: any) {
+    return res.status(500).json({ status: 'error', message: err.message });
+  }
+});
+
+// PUT /api/products/:id/colors/:imageId
+router.put('/:id/colors/:imageId', async (req: Request, res: Response) => {
+  try {
+    const user = await getSessionUser(req);
+    if (!user || !['admin', 'store_manager', 'data_entry'].includes(user.role)) {
+      return res.status(user ? 403 : 401).json({ status: 'error', message: 'Not authorized.' });
+    }
+    const updated = await pgUpdateProductColor(Number(req.params.imageId), req.body);
+    if (!updated) return res.status(404).json({ status: 'error', message: 'Image/variant not found.' });
+    return res.json({ status: 'success', color: updated });
+  } catch (err: any) {
+    return res.status(500).json({ status: 'error', message: err.message });
+  }
+});
+
+// POST /api/products/:id/set-primary-image
+router.post('/:id/set-primary-image', async (req: Request, res: Response) => {
+  try {
+    const user = await getSessionUser(req);
+    if (!user || !['admin', 'store_manager', 'data_entry'].includes(user.role)) {
+      return res.status(user ? 403 : 401).json({ status: 'error', message: 'Not authorized.' });
+    }
+    const { image_path } = req.body;
+    if (!image_path) return res.status(400).json({ status: 'error', message: 'image_path is required.' });
+    const updated = await pgSetPrimaryProductImage(Number(req.params.id), String(image_path));
+    if (!updated) return res.status(404).json({ status: 'error', message: 'Product not found.' });
+    return res.json({ status: 'success', product: updated });
   } catch (err: any) {
     return res.status(500).json({ status: 'error', message: err.message });
   }
@@ -237,9 +333,33 @@ router.delete('/:id', async (req: Request, res: Response) => {
       });
     }
 
+    const existing = await getProductById(Number(req.params.id));
     const success = await deleteProduct(Number(req.params.id));
     if (!success) {
       return res.status(404).json({ status: 'error', message: 'Product not found.' });
+    }
+    if (isDatabaseConfigured() && existing) {
+      await pgAddTrashItem({
+        item_type: 'product',
+        item_id: existing.id,
+        item_identifier: existing.sku || `PROD-${existing.id}`,
+        item_title: existing.name,
+        item_summary: `${Number(existing.price).toLocaleString()} RWF · Stock ${existing.stock}`,
+        payload: existing,
+        deleted_by: user.id,
+        deleted_by_name: `${user.first_name} ${user.last_name}`,
+      });
+      await pgLogActivity({
+        actor_id: user.id,
+        actor_name: `${user.first_name} ${user.last_name}`,
+        actor_role: user.role,
+        action_type: 'delete_product',
+        entity_type: 'product',
+        entity_id: existing.id,
+        entity_ref: existing.sku || String(existing.id),
+        description: `Deleted product "${existing.name}"`,
+        ip_address: req.ip,
+      });
     }
     return res.json({ status: 'success', message: 'Product deleted.' });
   } catch (err: any) {

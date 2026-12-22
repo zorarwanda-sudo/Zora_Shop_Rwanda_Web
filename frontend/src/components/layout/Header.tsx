@@ -18,16 +18,29 @@ interface UserNotification {
   created_at: string;
 }
 
+interface SuggestionItem {
+  id: number;
+  name: string;
+  brand?: string;
+  price: number;
+  discount_price?: number | null;
+  image: string;
+  cat_name?: string;
+}
+
 export function Header() {
   const router = useRouter();
   const pathname = usePathname();
   const { itemCount } = useCart();
   const { wishlistCount } = useWishlist();
-  const { setLanguage } = useLanguage();
+  const { lang, setLanguage } = useLanguage();
   const { theme, toggleTheme } = useTheme();
   const { user, isAuthenticated, isAdmin, isStoreManager, isRider, logout } = useAuth();
 
   const [searchQuery, setSearchQuery] = useState('');
+  const [suggestions, setSuggestions] = useState<SuggestionItem[]>([]);
+  const [showSuggestions, setShowSuggestions] = useState(false);
+  const [storeSettings, setStoreSettings] = useState<Record<string, any> | null>(null);
   const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
@@ -37,6 +50,36 @@ export function Header() {
   const [notificationsError, setNotificationsError] = useState('');
   const notificationRef = useRef<HTMLDivElement>(null);
   const userMenuRef = useRef<HTMLDivElement>(null);
+  const searchBoxRef = useRef<HTMLFormElement>(null);
+
+  useEffect(() => {
+    fetch('/api/admin/settings')
+      .then(r => r.json())
+      .then(d => {
+        if (d.status === 'success' && d.settings) setStoreSettings(d.settings);
+      })
+      .catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    const q = searchQuery.trim();
+    if (q.length < 2) {
+      setSuggestions([]);
+      return;
+    }
+    const timer = setTimeout(() => {
+      fetch(`/api/products/suggestions?q=${encodeURIComponent(q)}`)
+        .then(r => r.json())
+        .then(d => {
+          if (d.status === 'success' && Array.isArray(d.suggestions)) {
+            setSuggestions(d.suggestions);
+            setShowSuggestions(true);
+          }
+        })
+        .catch(() => {});
+    }, 220);
+    return () => clearTimeout(timer);
+  }, [searchQuery]);
 
   useEffect(() => {
     setUserMenuOpen(false);
@@ -48,6 +91,7 @@ export function Header() {
       const target = event.target as Node;
       if (!notificationRef.current?.contains(target)) setNotificationsOpen(false);
       if (!userMenuRef.current?.contains(target)) setUserMenuOpen(false);
+      if (!searchBoxRef.current?.contains(target)) setShowSuggestions(false);
     };
     document.addEventListener('mousedown', closeMenus);
     return () => document.removeEventListener('mousedown', closeMenus);
@@ -111,16 +155,41 @@ export function Header() {
 
   const handleSearch = (e: React.FormEvent) => {
     e.preventDefault();
+    setShowSuggestions(false);
     if (searchQuery.trim()) {
       router.push(`/shop?search=${encodeURIComponent(searchQuery.trim())}`);
     }
   };
 
+  const promoEnabled = storeSettings?.promo_bar_enabled === '1' || storeSettings?.promo_bar_enabled === 'true';
+  const promoText = lang === 'rw'
+    ? (storeSettings?.promo_bar_text_rw || storeSettings?.promo_bar_text || '')
+    : (storeSettings?.promo_bar_text || '');
+  const holidayHeader = storeSettings?.header_holiday_enabled === '1' || storeSettings?.header_holiday_enabled === 'true';
+  const holidayStyle = storeSettings?.footer_holiday_style || 'christmas';
+  const navbarClass = `navbar-main${holidayHeader ? ` navbar-holiday navbar-holiday-${holidayStyle}` : ''}`;
+
   return (
     <>
       <header className="fixed-top" style={{ zIndex: 1050, background: 'var(--bg)' }}>
+        {promoEnabled && promoText && (
+          <div className={`zora-promo-bar promo-mode-${storeSettings?.promo_bar_mode || 'default'}`}>
+            <div className="container d-flex align-items-center justify-content-center gap-2 py-1 text-center">
+              <span className="small fw-semibold">{promoText}</span>
+              {storeSettings?.promo_bar_btn_text && (
+                <Link
+                  href={storeSettings.promo_bar_link || '/shop'}
+                  className="btn btn-sm py-0 px-2 fw-bold"
+                  style={{ fontSize: '0.72rem', borderRadius: '999px', background: 'rgba(255,255,255,0.2)', color: '#fff', border: '1px solid rgba(255,255,255,0.35)' }}
+                >
+                  {storeSettings.promo_bar_btn_text}
+                </Link>
+              )}
+            </div>
+          </div>
+        )}
         {/* ===== NAVBAR ===== */}
-        <nav className="navbar-main">
+        <nav className={navbarClass}>
           <div className="container">
             <div className="d-flex align-items-center justify-content-between gap-1 gap-lg-2">
               {/* Brand Logo */}
@@ -151,16 +220,55 @@ export function Header() {
 
               {/* Action Buttons & Tools */}
               <div className="d-flex align-items-center gap-1 gap-lg-2">
-                {/* Desktop Search Form */}
-                <form onSubmit={handleSearch} className="m-0 p-0 d-none d-md-block">
+                {/* Desktop Search Form with Live Suggestions */}
+                <form
+                  ref={searchBoxRef}
+                  onSubmit={handleSearch}
+                  className="m-0 p-0 d-none d-md-block position-relative nav-search-box"
+                >
                   <input
                     type="text"
                     name="search"
                     className="search-bar"
                     placeholder="Search products..."
                     value={searchQuery}
+                    onFocus={() => suggestions.length > 0 && setShowSuggestions(true)}
                     onChange={e => setSearchQuery(e.target.value)}
+                    autoComplete="off"
                   />
+                  {showSuggestions && suggestions.length > 0 && (
+                    <div className="zora-search-suggestions shadow-lg">
+                      {suggestions.map(item => (
+                        <Link
+                          key={item.id}
+                          href={`/product/${item.id}`}
+                          className="zora-suggestion-item"
+                          onClick={() => {
+                            setShowSuggestions(false);
+                            setSearchQuery('');
+                          }}
+                        >
+                          <img
+                            src={item.image?.startsWith('http') || item.image?.startsWith('/') ? item.image : `/uploads/${item.image}`}
+                            alt={item.name}
+                          />
+                          <div className="flex-grow-1 min-w-0">
+                            <div className="fw-semibold text-truncate small">{item.name}</div>
+                            <div className="text-muted" style={{ fontSize: '0.72rem' }}>
+                              {item.cat_name || 'Product'} · {(item.discount_price ?? item.price).toLocaleString()} RWF
+                            </div>
+                          </div>
+                        </Link>
+                      ))}
+                      <button
+                        type="submit"
+                        className="btn btn-sm btn-link w-100 text-decoration-none fw-semibold py-2"
+                        style={{ fontSize: '0.78rem' }}
+                      >
+                        View all results for &ldquo;{searchQuery}&rdquo;
+                      </button>
+                    </div>
+                  )}
                 </form>
 
                 {/* Mobile Search Toggle */}
@@ -320,10 +428,9 @@ export function Header() {
                 </div>
 
                 {/* Wishlist Button */}
-                <button
-                  type="button"
-                  onClick={() => isAuthenticated ? router.push('/user?tab=wishlist') : setAuthModalOpen(true)}
-                  className="btn-nav-cart d-none d-md-inline-block me-1"
+                <Link
+                  href="/favorites"
+                  className="btn-nav-cart d-none d-md-inline-block me-1 text-decoration-none"
                   title="Wishlist"
                   aria-label={`Wishlist (${wishlistCount} items)`}
                 >
@@ -331,7 +438,7 @@ export function Header() {
                   <span className="cart-badge" id="wishlistCount">
                     {wishlistCount}
                   </span>
-                </button>
+                </Link>
 
                 {/* Cart Button */}
                 <Link href="/cart" className="btn-nav-cart d-none d-md-inline-block text-decoration-none">

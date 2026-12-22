@@ -106,6 +106,12 @@ export default function OrderSuccessPage({ params }: { params: { orderNumber: st
             <i className="fas fa-search-location me-2"></i> Track Your Order
           </Link>
           <Link
+            href={`/print-order/${params.orderNumber}`}
+            className="btn btn-outline-primary text-decoration-none px-4 py-2 fw-semibold"
+          >
+            <i className="fas fa-print me-2"></i> Print Receipt
+          </Link>
+          <Link
             href="/shop"
             className="btn btn-hero-outline text-decoration-none px-4 py-2"
           >

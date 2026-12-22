@@ -1,4 +1,4 @@
-export type UserRole = 'user' | 'admin' | 'store_manager' | 'rider';
+export type UserRole = 'user' | 'admin' | 'store_manager' | 'rider' | 'data_entry';
 
 export interface User {
   id: number;
@@ -7,6 +7,7 @@ export interface User {
   email: string;
   phone?: string;
   role: UserRole;
+  profile_picture?: string | null;
   created_at: string;
 }
 
@@ -14,6 +15,8 @@ export interface Category {
   id: number;
   parent_id?: number | null;
   name: string;
+  name_en?: string | null;
+  name_rw?: string | null;
   icon: string;
   image?: string | null;
   slug?: string;
@@ -23,11 +26,14 @@ export interface Category {
 export interface ProductColor {
   id: number;
   product_id: number;
+  variant_name?: string | null;
   color_name: string;
   color_hex?: string;
   image_path: string;
   sizes?: string[];
   price?: number | null;
+  stock?: number | null;
+  is_gallery?: boolean;
 }
 
 export interface ProductReview {
@@ -42,9 +48,13 @@ export interface ProductReview {
 export interface Product {
   id: number;
   category_id: number | null;
+  category_ids?: number[];
   cat_name?: string;
   category_name?: string;
   name: string;
+  brand?: string;
+  sku?: string;
+  short_description?: string;
   description: string;
   price: number;
   old_price?: number | null;
@@ -53,11 +63,13 @@ export interface Product {
   image: string;
   gallery_images?: string[];
   stock: number;
+  base_stock?: number | null;
   rating: number;
   review_count?: number;
   is_featured: boolean;
   is_new: boolean;
   status?: 'active' | 'draft';
+  created_by?: number | null;
   tags?: string[];
   sizes?: string[];
   colors?: ProductColor[];
@@ -81,7 +93,9 @@ export type OrderStatus =
   | 'Shipped'
   | 'Delivery Requested'
   | 'Delivered'
-  | 'Cancelled';
+  | 'Cancelled'
+  | 'Declined'
+  | 'Failed';
 
 export interface OrderItem {
   id: number;
@@ -125,13 +139,47 @@ export interface Order {
   rider_phone?: string;
   order_notes?: string;
   delivery_proof?: string | null;
+  cancel_reason?: string | null;
+  cancelled_at?: string | null;
+  cancelled_by?: number | null;
+  cancelled_by_name?: string | null;
+  cancelled_by_role?: string | null;
   deleted_at?: string | null;
   created_at: string;
   items: OrderItem[];
 }
 
+export interface ActivityLog {
+  id: number;
+  actor_id?: number | null;
+  actor_name?: string | null;
+  actor_role: string;
+  action_type: string;
+  entity_type?: string | null;
+  entity_id?: number | null;
+  entity_ref?: string | null;
+  description: string;
+  metadata?: string | null;
+  ip_address?: string | null;
+  created_at: string;
+}
+
+export interface TrashItem {
+  id: number;
+  item_type: string;
+  item_id: number;
+  item_identifier?: string | null;
+  item_title?: string | null;
+  item_summary?: string | null;
+  payload?: string | null;
+  deleted_by?: number | null;
+  deleted_by_name?: string | null;
+  deleted_at: string;
+}
+
 export interface Coupon {
   id: number;
+  product_id?: number | null;
   code: string;
   discount_type: 'percentage' | 'fixed';
   discount_value: number;
@@ -179,12 +227,37 @@ export interface StoreSettings {
   store_name: string;
   store_order_status?: 'enable' | 'disable';
   store_order_message?: string;
+  store_order_delay_hours?: string;
+  store_order_problem_faced?: string;
   store_open?: boolean;
   announcement_banner?: string;
   support_phone: string;
   support_email: string;
+  support_email_sales?: string;
+  support_working_hours?: string;
   store_address: string;
   currency: string;
   site_font_family?: string;
+  site_background_image?: string;
   free_shipping_threshold: number;
+  global_delivery_days?: string;
+  auto_cancel_days?: string;
+  auto_cancel_unit?: string;
+  social_twitter?: string;
+  social_facebook?: string;
+  social_instagram?: string;
+  social_tiktok?: string;
+  promo_bar_enabled?: string;
+  promo_bar_mode?: string;
+  promo_bar_text?: string;
+  promo_bar_text_rw?: string;
+  promo_bar_btn_text?: string;
+  promo_bar_link?: string;
+  logo_christmas_hat?: string;
+  logo_christmas_hat_expiry?: string;
+  header_holiday_enabled?: string;
+  hero_holiday_enabled?: string;
+  footer_holiday_enabled?: string;
+  footer_holiday_style?: string;
+  [key: string]: any;
 }
