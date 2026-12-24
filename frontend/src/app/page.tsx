@@ -34,6 +34,7 @@ export default function HomePage() {
   const [totalProducts, setTotalProducts] = useState(SEED_PRODUCTS.length);
   const [offset, setOffset] = useState(10);
   const [loadingMore, setLoadingMore] = useState(false);
+  const [categoriesLoading, setCategoriesLoading] = useState(true);
   const [loadedCategories, setLoadedCategories] = useState<Record<number, boolean>>({});
   const [loadMoreError, setLoadMoreError] = useState(false);
   const [settings, setSettings] = useState<StoreSettings | null>(SEED_SETTINGS);
@@ -58,6 +59,8 @@ export default function HomePage() {
       fetch('/api/admin/settings').then(readJson).catch(() => null)
     ]).then(([catData, newData, allData, setData]) => {
       if (!isMounted) return;
+
+      setCategoriesLoading(false);
 
       if (catData?.status === 'success' && Array.isArray(catData.categories) && catData.categories.length > 0) {
         setCategories(catData.categories);
@@ -297,7 +300,13 @@ export default function HomePage() {
           </div>
           <div className="categories-carousel-wrapper position-relative">
             <div className="categories-scroll-container mt-2" ref={categoriesTrack} aria-label="Shop by category">
-            {categories.filter(category => !category.parent_id).map(c => {
+            {categoriesLoading ? (
+              <div className="w-100 d-flex justify-content-center align-items-center py-5" aria-label="Loading categories">
+                <div className="product-image-loader position-relative" style={{ width: '3rem', height: '3rem' }}>
+                  <span className="product-image-spinner"></span>
+                </div>
+              </div>
+            ) : categories.filter(category => !category.parent_id).map(c => {
               const categoryImage = c.image?.trim();
               const categoryName = lang === 'rw' ? c.name_rw || c.name : c.name_en || c.name;
               return (
