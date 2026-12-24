@@ -24,9 +24,15 @@ function ShopContent() {
   const [categoriesExpanded, setCategoriesExpanded] = useState(false);
   const [expandedParents, setExpandedParents] = useState<Record<number, boolean>>({});
 
+  const readJson = async (response: Response) => {
+    const text = await response.text();
+    if (!response.ok) throw new Error(`API request failed (${response.status})`);
+    try { return JSON.parse(text); } catch { throw new Error('API returned invalid JSON'); }
+  };
+
   useEffect(() => {
     fetch('/api/categories')
-      .then(res => res.json())
+      .then(readJson)
       .then(data => {
         if (data.status === 'success') setCategories(data.categories);
       })
@@ -44,7 +50,7 @@ function ShopContent() {
     if (search.trim()) url += `&search=${encodeURIComponent(search.trim())}`;
 
     fetch(url)
-      .then(res => res.json())
+      .then(readJson)
       .then(data => {
         if (data.status === 'success') {
           setProducts(data.products);

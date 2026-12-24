@@ -14,6 +14,12 @@ function uploadUrl(image: string) {
   return `/uploads/${image.replace(/^\/?uploads\//i, '').replace(/^\/+/, '')}`;
 }
 
+async function readJson(response: Response) {
+  const text = await response.text();
+  if (!response.ok) throw new Error(`API request failed (${response.status})`);
+  try { return JSON.parse(text); } catch { throw new Error('API returned invalid JSON'); }
+}
+
 export default function HomePage() {
   const { lang, t } = useLanguage();
   const [categories, setCategories] = useState<Category[]>(SEED_CATEGORIES);
@@ -28,6 +34,7 @@ export default function HomePage() {
   const [totalProducts, setTotalProducts] = useState(SEED_PRODUCTS.length);
   const [offset, setOffset] = useState(10);
   const [loadingMore, setLoadingMore] = useState(false);
+  const [loadedCategories, setLoadedCategories] = useState<Record<number, boolean>>({});
   const [loadMoreError, setLoadMoreError] = useState(false);
   const [settings, setSettings] = useState<StoreSettings | null>(SEED_SETTINGS);
   const [navigationError, setNavigationError] = useState('');
@@ -45,10 +52,10 @@ export default function HomePage() {
 
     // Concurrent parallel fetch with server-side in-memory caching for sub-50ms data load
     Promise.all([
-      fetch('/api/categories').then(r => r.json()).catch(() => null),
-      fetch('/api/products?limit=15&sort=newest&availableOnly=true').then(r => r.json()).catch(() => null),
-      fetch(`/api/products?limit=${LIMIT}&offset=0&sort=id_asc&availableOnly=true`).then(r => r.json()).catch(() => null),
-      fetch('/api/admin/settings').then(r => r.json()).catch(() => null)
+      fetch('/api/categories').then(readJson).catch(() => null),
+      fetch('/api/products?limit=15&sort=newest&availableOnly=true').then(readJson).catch(() => null),
+      fetch(`/api/products?limit=${LIMIT}&offset=0&sort=id_asc&availableOnly=true`).then(readJson).catch(() => null),
+      fetch('/api/admin/settings').then(readJson).catch(() => null)
     ]).then(([catData, newData, allData, setData]) => {
       if (!isMounted) return;
 
@@ -80,7 +87,7 @@ export default function HomePage() {
     try {
       const res = await fetch(`/api/products?limit=${LIMIT}&offset=${offset}&sort=id_asc&availableOnly=true`);
       if (!res.ok) throw new Error(`Product request failed with status ${res.status}`);
-      const data = await res.json();
+      const data = await readJson(res);
       if (data?.status !== 'success' || !Array.isArray(data.products)) {
         throw new Error(data?.message || 'Unable to load more products.');
       }
@@ -305,10 +312,17 @@ export default function HomePage() {
                         className="cat-image"
                         alt={categoryName}
                         loading="lazy"
+                        onLoad={() => setLoadedCategories(current => ({ ...current, [c.id]: true }))}
                         onError={event => {
+                          setLoadedCategories(current => ({ ...current, [c.id]: true }));
                           event.currentTarget.style.display = 'none';
                         }}
                       />
+                    )}
+                    {categoryImage && !loadedCategories[c.id] && (
+                      <div className="product-image-loader" aria-label="Loading category image">
+                        <span className="product-image-spinner"></span>
+                      </div>
                     )}
                     <div className="cat-name">{categoryName}</div>
                   </div>
