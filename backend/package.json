@@ -2,6 +2,9 @@
   "name": "zora-shop-backend",
   "version": "1.0.0",
   "private": true,
+  "allowScripts": {
+    "esbuild": true
+  },
   "description": "Zora Shop Rwanda Standalone Express & PostgreSQL Backend",
   "main": "dist/server.js",
   "scripts": {
