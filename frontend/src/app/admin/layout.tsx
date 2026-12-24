@@ -179,7 +179,9 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
           color: 'var(--text)',
         }}
       >
-        <div className="spinner-border text-primary" style={{ width: '2.5rem', height: '2.5rem' }} role="status" />
+        <div className="spinner-border text-primary" style={{ width: '3rem', height: '3rem' }} role="status">
+          <span className="visually-hidden">Loading...</span>
+        </div>
         <p className="mt-3 text-muted small fw-semibold text-uppercase" style={{ letterSpacing: '1px' }}>
           Loading Admin Panel...
         </p>
