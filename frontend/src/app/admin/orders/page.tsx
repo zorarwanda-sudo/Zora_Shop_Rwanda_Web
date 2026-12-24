@@ -1,9 +1,11 @@
 'use client';
 
 import React, { useState, useEffect, Suspense } from 'react';
+import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { Order, OrderStatus, Rider } from '@/types';
 import Swal from 'sweetalert2';
+import ActionMenu from '@/components/admin/ActionMenu';
 
 function AdminOrdersContent() {
   const searchParams = useSearchParams();
@@ -151,28 +153,67 @@ function AdminOrdersContent() {
     }
   };
 
+  const totalRevenue = orders
+    .filter((o) => o.status !== 'Cancelled')
+    .reduce((sum, o) => sum + Number(o.total_amount || 0), 0);
+
   return (
     <div>
-      <div className="d-flex flex-wrap justify-content-between align-items-center mb-4 gap-3">
-        <div>
-          <h2 className="admin-page-title mb-1 fw-bold" style={{ color: 'var(--primary)', fontFamily: 'Playfair Display, serif' }}>
-            <i className="fas fa-shopping-cart me-2" style={{ color: 'var(--accent)' }}></i>
-            Orders &amp; Shipments
-          </h2>
-          <p className="text-muted small mb-0">
-            Track, fulfill, assign courier riders, and monitor delivery stages
-          </p>
+      {/* Header Actions matching legacy-php-new/admin/orders.php */}
+      <div className="d-flex flex-wrap justify-content-end align-items-center gap-2 mb-3">
+        <Link href="/admin/orders" className="btn btn-sm btn-primary d-inline-flex align-items-center gap-2 rounded-3 shadow-sm">
+          <i className="fas fa-shopping-cart"></i>
+          <span>Active Orders</span>
+          <span className="badge bg-white text-primary rounded-pill">{orders.length.toLocaleString()}</span>
+        </Link>
+        <Link href="/admin/trash" className="btn btn-sm btn-outline-secondary d-inline-flex align-items-center gap-2 rounded-3">
+          <i className="fas fa-trash-alt"></i>
+          <span>Trash (Deleted)</span>
+        </Link>
+      </div>
+
+      {/* KPI Cards */}
+      <div className="row g-3 mb-3">
+        <div className="col-md-6">
+          <div className="admin-card p-3 h-100 d-flex align-items-center gap-3 mb-0">
+            <div className="admin-kpi-icon-sm bg-primary bg-opacity-10 text-primary">
+              <i className="fas fa-shopping-bag"></i>
+            </div>
+            <div>
+              <div className="text-muted text-uppercase fw-bold" style={{ fontSize: '0.68rem', letterSpacing: '0.6px' }}>
+                Total Orders Placed
+              </div>
+              <div className="fw-bold" style={{ fontSize: '1.2rem', color: 'var(--text)' }}>
+                {orders.length.toLocaleString()}
+              </div>
+            </div>
+          </div>
+        </div>
+        <div className="col-md-6">
+          <div className="admin-card p-3 h-100 d-flex align-items-center gap-3 mb-0">
+            <div className="admin-kpi-icon-sm bg-success bg-opacity-10 text-success">
+              <i className="fas fa-chart-line"></i>
+            </div>
+            <div>
+              <div className="text-muted text-uppercase fw-bold" style={{ fontSize: '0.68rem', letterSpacing: '0.6px' }}>
+                Total Revenue
+              </div>
+              <div className="fw-bold" style={{ fontSize: '1.2rem', color: 'var(--text)' }}>
+                {totalRevenue.toLocaleString()} RFW
+              </div>
+            </div>
+          </div>
         </div>
       </div>
 
       {/* TABS & SEARCH */}
-      <div className="dashboard-card mb-4 p-3">
-        <div className="d-flex flex-wrap justify-content-between align-items-center gap-3">
+      <div className="admin-card mb-3 p-2 px-3">
+        <div className="d-flex flex-wrap justify-content-between align-items-center gap-2">
           <div className="btn-group btn-group-sm flex-wrap">
-            {['all', 'Pending', 'Processing', 'Shipped', 'Delivered', 'Cancelled'].map((tab) => (
+            {['all', 'Pending', 'Processing', 'Shipped', 'Delivery Requested', 'Delivered', 'Cancelled'].map((tab) => (
               <button
                 key={tab}
-                className={`btn ${activeTab === tab ? 'btn-primary' : 'btn-outline-secondary'}`}
+                className={`btn ${activeTab.toLowerCase() === tab.toLowerCase() ? 'btn-primary' : 'btn-outline-secondary'}`}
                 onClick={() => setActiveTab(tab)}
               >
                 {tab === 'all' ? 'All Orders' : tab}
@@ -180,7 +221,7 @@ function AdminOrdersContent() {
             ))}
           </div>
 
-          <div style={{ minWidth: '260px' }}>
+          <div style={{ minWidth: '240px' }}>
             <div className="input-group input-group-sm">
               <span className="input-group-text bg-transparent border-end-0">
                 <i className="fas fa-search text-muted"></i>
@@ -198,38 +239,41 @@ function AdminOrdersContent() {
       </div>
 
       {/* ORDERS TABLE */}
-      <div className="dashboard-card p-0 overflow-hidden">
+      <div className="admin-card admin-table-card p-0 overflow-hidden">
         <div className="table-responsive">
-          <table className="table table-hover align-middle table-custom mb-0">
-            <thead style={{ background: 'var(--bg2)' }}>
+          <table className="table admin-table align-middle mb-0">
+            <thead>
               <tr>
+                <th style={{ width: '50px' }}>No</th>
                 <th>Order #</th>
-                <th>Recipient &amp; Location</th>
+                <th>Customer &amp; Location</th>
                 <th>Payment</th>
-                <th>Total (RFW)</th>
-                <th>Order Status</th>
-                <th>Courier / Rider</th>
-                <th className="text-end">Actions</th>
+                <th>Total</th>
+                <th>Status</th>
+                <th>Rider</th>
+                <th style={{ width: '70px' }} className="text-end">Action</th>
               </tr>
             </thead>
             <tbody>
               {loading ? (
                 <tr>
-                  <td colSpan={7} className="text-center py-5">
-                    <div className="spinner-border text-primary" role="status"></div>
+                  <td colSpan={8} className="text-center py-5 text-muted">
+                    <div className="spinner-border spinner-border-sm text-primary me-2" role="status"></div>
+                    Loading orders...
                   </td>
                 </tr>
               ) : filteredOrders.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="text-center py-5 text-muted">
-                    <i className="fas fa-inbox fa-3x mb-2 text-muted"></i>
+                  <td colSpan={8} className="text-center py-5 text-muted">
+                    <i className="fas fa-inbox fa-2x mb-2 d-block opacity-50"></i>
                     <p className="mb-0">No matching orders found.</p>
                   </td>
                 </tr>
               ) : (
-                filteredOrders.map((order) => {
+                filteredOrders.map((order, idx) => {
                   return (
                     <tr key={order.id}>
+                      <td className="text-muted fw-bold">{idx + 1}</td>
                       <td>
                         <div className="fw-bold" style={{ color: 'var(--primary)' }}>
                           #{order.order_number}
@@ -260,7 +304,7 @@ function AdminOrdersContent() {
                         </span>
                       </td>
                       <td>
-                        <div className="fw-bold" style={{ color: 'var(--accent)' }}>
+                        <div className="fw-bold" style={{ color: 'var(--primary)' }}>
                           {order.total_amount.toLocaleString()} RFW
                         </div>
                         <small className="text-muted" style={{ fontSize: '0.7rem' }}>
@@ -277,14 +321,23 @@ function AdminOrdersContent() {
                           <option value="Pending" className="text-dark bg-white">Pending</option>
                           <option value="Processing" className="text-dark bg-white">Processing</option>
                           <option value="Shipped" className="text-dark bg-white">Shipped</option>
+                          <option value="Delivery Requested" className="text-dark bg-white">Delivery Requested</option>
                           <option value="Delivered" className="text-dark bg-white">Delivered</option>
                           <option value="Cancelled" className="text-dark bg-white">Cancelled</option>
                         </select>
+                        {order.status === 'Cancelled' && (order.cancelled_by_name || order.cancel_reason) && (
+                          <div className="text-danger mt-1" style={{ fontSize: '0.68rem', maxWidth: '160px' }}>
+                            {order.cancelled_by_name && (
+                              <div><i className="fas fa-user-times me-1"></i>{order.cancelled_by_name}{order.cancelled_by_role ? ` (${order.cancelled_by_role})` : ''}</div>
+                            )}
+                            {order.cancel_reason && <div className="text-muted text-truncate" title={order.cancel_reason}>{order.cancel_reason}</div>}
+                          </div>
+                        )}
                       </td>
                       <td>
                         <select
                           className="form-select form-select-sm"
-                          style={{ width: '150px', fontSize: '0.75rem' }}
+                          style={{ width: '145px', fontSize: '0.75rem' }}
                           value={order.rider_id || ''}
                           onChange={(e) => handleAssignRider(order.id, Number(e.target.value))}
                         >
@@ -297,22 +350,31 @@ function AdminOrdersContent() {
                         </select>
                       </td>
                       <td className="text-end">
-                        <div className="btn-group btn-group-sm">
-                          <button
-                            onClick={() => setSelectedOrder(order)}
-                            className="btn btn-outline-primary"
-                            title="Inspect Details"
-                          >
-                            <i className="fas fa-eye"></i>
-                          </button>
-                          <button
-                            onClick={() => handleDelete(order)}
-                            className="btn btn-outline-danger"
-                            title="Move to Trash"
-                          >
-                            <i className="fas fa-trash-alt"></i>
-                          </button>
-                        </div>
+                        <ActionMenu
+                          items={[
+                            {
+                              label: 'View Details',
+                              icon: 'fas fa-eye',
+                              iconClass: 'text-primary',
+                              onClick: () => setSelectedOrder(order),
+                            },
+                            {
+                              label: 'Print Invoice',
+                              icon: 'fas fa-print',
+                              iconClass: 'text-info',
+                              href: `/print-order/${encodeURIComponent(order.order_number)}`,
+                              external: true,
+                            },
+                            {
+                              label: 'Move to Trash',
+                              icon: 'fas fa-trash-alt',
+                              iconClass: 'text-danger',
+                              className: 'text-danger',
+                              dividerBefore: true,
+                              onClick: () => handleDelete(order),
+                            },
+                          ]}
+                        />
                       </td>
                     </tr>
                   );
@@ -372,6 +434,18 @@ function AdminOrdersContent() {
                       <div className="small fw-bold text-accent h6 mb-0 mt-2">
                         Total: {selectedOrder.total_amount?.toLocaleString()} RWF
                       </div>
+                      {selectedOrder.status === 'Cancelled' && (selectedOrder.cancelled_by_name || selectedOrder.cancel_reason || selectedOrder.cancelled_at) && (
+                        <div className="mt-2 pt-2 border-top small text-danger">
+                          <strong>Cancellation Info</strong>
+                          {selectedOrder.cancelled_by_name && (
+                            <div>By: {selectedOrder.cancelled_by_name}{selectedOrder.cancelled_by_role ? ` (${selectedOrder.cancelled_by_role})` : ''}</div>
+                          )}
+                          {selectedOrder.cancel_reason && <div>Reason: {selectedOrder.cancel_reason}</div>}
+                          {selectedOrder.cancelled_at && (
+                            <div className="text-muted">At: {new Date(selectedOrder.cancelled_at).toLocaleString()}</div>
+                          )}
+                        </div>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -426,14 +500,14 @@ function AdminOrdersContent() {
                                   </div>
                                 </div>
                               </td>
-                              <td>{Number(item.price).toLocaleString()} RFW</td>
+                              <td>{Number(item.price).toLocaleString()} RWF</td>
                               <td>
                                 <span className="badge bg-light text-dark border">
                                   x{item.quantity}
                                 </span>
                               </td>
                               <td className="text-end fw-bold" style={{ color: 'var(--primary)' }}>
-                                {subtotal.toLocaleString()} RFW
+                                {subtotal.toLocaleString()} RWF
                               </td>
                             </tr>
                           );

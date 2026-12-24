@@ -5,7 +5,7 @@ import { CartItem, Product, Coupon } from '@/types';
 
 interface CartContextType {
   cart: CartItem[];
-  addToCart: (product: Product, quantity?: number, color?: string, size?: string, price?: number, image?: string) => void;
+  addToCart: (product: Product, quantity?: number, color?: string, size?: string, price?: number, image?: string, variantName?: string) => void;
   removeFromCart: (cartKey: string) => void;
   updateQuantity: (cartKey: string, quantity: number) => void;
   clearCart: () => void;
@@ -14,6 +14,7 @@ interface CartContextType {
   subtotal: number;
   total: number;
   itemCount: number;
+  isReady: boolean;
   applyCouponCode: (code: string) => Promise<{ success: boolean; message: string }>;
   removeCoupon: () => void;
 }
@@ -54,11 +55,12 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     color?: string,
     size?: string,
     priceOverride?: number,
-    imageOverride?: string
+    imageOverride?: string,
+    variantName?: string
   ) => {
     const finalPrice = priceOverride ?? (product.discount_price && product.discount_price > 0 ? product.discount_price : product.price);
     const finalImage = imageOverride ?? product.image;
-    const cartKey = `${product.id}${color ? `_${color}` : ''}${size ? `_${size}` : ''}`;
+    const cartKey = `${product.id}${variantName ? `_${variantName}` : ''}${color ? `_${color}` : ''}${size ? `_${size}` : ''}`;
 
     setCart(prev => {
       const existingIdx = prev.findIndex(item => item.cart_key === cartKey);
@@ -76,6 +78,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
           quantity,
           color,
           size,
+          variant_name: variantName,
           price: finalPrice,
           image: finalImage
         }
@@ -105,8 +108,20 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
 
   const applyCouponCode = async (code: string): Promise<{ success: boolean; message: string }> => {
     try {
-      const res = await fetch(`/api/coupons?code=${encodeURIComponent(code)}&subtotal=${subtotal}`);
+      const productSubtotals = cart.reduce<Record<number, number>>((totals, item) => {
+        totals[item.product_id] = (totals[item.product_id] || 0) + item.price * item.quantity;
+        return totals;
+      }, {});
+      const params = new URLSearchParams({
+        code,
+        subtotal: String(subtotal),
+        product_subtotals: JSON.stringify(productSubtotals),
+      });
+      const res = await fetch(`/api/coupons?${params.toString()}`);
       const data = await res.json();
+      if (!res.ok || data.status === 'error') {
+        throw new Error(data.message || 'Failed to apply coupon.');
+      }
       if (data.valid) {
         setAppliedCoupon({
           id: 99,
@@ -144,6 +159,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
         subtotal,
         total,
         itemCount,
+        isReady: mounted,
         applyCouponCode,
         removeCoupon
       }}

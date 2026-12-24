@@ -1,22 +1,27 @@
 'use client';
 
 import React, { useState, useEffect, Suspense } from 'react';
+import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { Header } from '@/components/layout/Header';
 import { Footer } from '@/components/layout/Footer';
 import { Order, OrderStatus } from '@/types';
 import { useLanguage } from '@/context/LanguageContext';
+import { useAuth } from '@/context/AuthContext';
+import Swal from 'sweetalert2';
 
 function OrderTrackContent() {
   const searchParams = useSearchParams();
   const initialOrder = searchParams.get('order') || '';
 
   const { t } = useLanguage();
+  const { user } = useAuth();
   const [query, setQuery] = useState(initialOrder);
   const [order, setOrder] = useState<Order | null>(null);
   const [loading, setLoading] = useState(false);
   const [searched, setSearched] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const [cancelling, setCancelling] = useState(false);
 
   const fetchOrder = async (searchStr: string) => {
     if (!searchStr.trim()) return;
@@ -50,6 +55,38 @@ function OrderTrackContent() {
     fetchOrder(query);
   };
 
+  const handleCancelOrder = async () => {
+    if (!order) return;
+    const { value: reason, isConfirmed } = await Swal.fire({
+      title: `Cancel Order #${order.order_number}?`,
+      input: 'text',
+      inputLabel: 'Reason for cancellation (optional)',
+      inputPlaceholder: 'e.g. Ordered by mistake',
+      showCancelButton: true,
+      confirmButtonColor: '#dc3545',
+      confirmButtonText: 'Cancel Order',
+    });
+    if (!isConfirmed) return;
+    setCancelling(true);
+    try {
+      const res = await fetch(`/api/orders/${order.id}/cancel`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ reason: reason || 'Cancelled by customer' }),
+      });
+      const data = await res.json();
+      if (!res.ok || data.status !== 'success') {
+        throw new Error(data.message || 'Unable to cancel this order.');
+      }
+      setOrder(data.order || { ...order, status: 'Cancelled' });
+      Swal.fire({ icon: 'success', title: 'Order Cancelled', timer: 1500, showConfirmButton: false });
+    } catch (err) {
+      Swal.fire('Cannot Cancel', err instanceof Error ? err.message : 'Unable to cancel this order.', 'error');
+    } finally {
+      setCancelling(false);
+    }
+  };
+
   const STAGES: { key: OrderStatus; label: string; icon: string }[] = [
     { key: 'Pending', label: 'Order Placed', icon: 'fas fa-receipt' },
     { key: 'Processing', label: 'Processing', icon: 'fas fa-box' },
@@ -74,42 +111,26 @@ function OrderTrackContent() {
     <>
       <Header />
 
-      <div className="container py-5" style={{ maxWidth: '820px' }}>
-        <div className="text-center mb-4">
-          <h1 className="section-title mb-2" style={{ fontSize: '1.85rem', fontWeight: 800, color: 'var(--primary)' }}>
+      <main className="container py-4 order-track-page" style={{ minHeight: '70vh' }}>
+        <div className="track-hero">
+          <h1 className="section-title">
             {t('track_your_order')}
           </h1>
-          <p className="text-muted small">{t('track_order_subtitle')}</p>
+          <p className="track-subtitle">{t('track_order_subtitle')}</p>
         </div>
 
-        {/* Tracking Search Input */}
-        <form onSubmit={handleSearch} className="mb-5">
-          <div
-            className="p-2 shadow-sm d-flex align-items-center gap-2"
-            style={{
-              background: 'var(--card)',
-              borderRadius: '50px',
-              border: '2px solid var(--accent)',
-              maxWidth: '560px',
-              margin: '0 auto'
-            }}
-          >
-            <i className="fas fa-search ms-3 text-muted"></i>
+        <form onSubmit={handleSearch} className="track-search-container shadow-sm">
+          <div className="d-flex flex-column flex-sm-row gap-2 w-100">
             <input
               type="text"
-              className="form-control border-0 bg-transparent shadow-none"
+              className="track-input"
               placeholder="e.g. ORD-7821 or 0788990011"
               value={query}
               onChange={e => setQuery(e.target.value)}
-              style={{ fontSize: '0.95rem' }}
               required
             />
-            <button
-              type="submit"
-              disabled={loading}
-              className="btn btn-hero px-4 py-2 border-0 fw-bold"
-              style={{ borderRadius: '50px', flexShrink: 0 }}
-            >
+            <button type="submit" disabled={loading} className="track-submit-button">
+              <i className="fas fa-search me-2" aria-hidden="true"></i>
               {loading ? '...' : t('track')}
             </button>
           </div>
@@ -118,6 +139,15 @@ function OrderTrackContent() {
         {errorMsg && (
           <div className="alert alert-warning text-center py-3 shadow-sm mb-4">
             <i className="fas fa-exclamation-triangle me-2"></i> {errorMsg}
+          </div>
+        )}
+
+        {!order && (
+          <div className="order-track-account-prompt">
+            <i className="fas fa-user-circle text-primary" aria-hidden="true"></i>
+            <h2>Want to see your full order history?</h2>
+            <p>Log in to your account to review all past and active orders, or enter your order number above to track a guest order.</p>
+            <Link href="/login" className="btn btn-primary rounded-pill px-4">Login / Register</Link>
           </div>
         )}
 
@@ -139,7 +169,25 @@ function OrderTrackContent() {
                   {order.status}
                 </span>
                 <div className="fw-bold mt-1 text-primary" style={{ fontSize: '1.15rem' }}>
-                  {order.total_amount.toLocaleString()} RFW
+                  {order.total_amount.toLocaleString()} RWF
+                </div>
+                <div className="d-flex gap-2 justify-content-md-end mt-2 flex-wrap">
+                  <Link
+                    href={`/print-order/${encodeURIComponent(order.order_number)}`}
+                    className="btn btn-sm btn-outline-primary rounded-pill px-3"
+                  >
+                    <i className="fas fa-print me-1"></i> Print Receipt
+                  </Link>
+                  {user && ['Pending', 'Processing'].includes(order.status) && (
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-outline-danger rounded-pill px-3"
+                      onClick={handleCancelOrder}
+                      disabled={cancelling}
+                    >
+                      <i className="fas fa-times-circle me-1"></i> {cancelling ? 'Cancelling...' : 'Cancel Order'}
+                    </button>
+                  )}
                 </div>
               </div>
             </div>
@@ -248,9 +296,9 @@ function OrderTrackContent() {
                           <span className="fw-bold">{it.product_name}</span>
                           {it.color && <span className="text-muted ms-2">({it.color})</span>}
                         </td>
-                        <td>{it.price.toLocaleString()} RFW</td>
+                        <td>{it.price.toLocaleString()} RWF</td>
                         <td>{it.quantity}</td>
-                        <td className="text-end fw-bold">{(it.price * it.quantity).toLocaleString()} RFW</td>
+                        <td className="text-end fw-bold">{(it.price * it.quantity).toLocaleString()} RWF</td>
                       </tr>
                     ))}
                   </tbody>
@@ -267,7 +315,7 @@ function OrderTrackContent() {
             <p>Please ensure you entered the exact Order Number (e.g. ORD-7821) or phone number.</p>
           </div>
         )}
-      </div>
+      </main>
 
       <Footer />
     </>

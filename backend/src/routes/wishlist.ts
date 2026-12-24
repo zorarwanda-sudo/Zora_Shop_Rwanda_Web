@@ -13,7 +13,7 @@ router.get('/', async (req: Request, res: Response) => {
     }
 
     const result = await query<{ product_id: number }>(
-      'SELECT product_id FROM wishlist WHERE user_id = $1 ORDER BY created_at DESC',
+      'SELECT product_id FROM wishlist WHERE user_id = $1 ORDER BY created_at DESC, id DESC',
       [user.id]
     );
     return res.json({ status: 'success', productIds: result.rows.map(row => row.product_id) });

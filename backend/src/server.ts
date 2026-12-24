@@ -59,8 +59,8 @@ app.use(cookieParser());
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 
-// Static uploads are owned and served by the API so every client (web or mobile)
-// receives the same URLs without needing the frontend project on disk.
+// Keep backend uploads available for API/mobile clients. The Next.js storefront
+// serves its synchronized copies directly from frontend/public/uploads.
 const uploadsDirectory = path.resolve(__dirname, '../public/uploads');
 if (!fs.existsSync(uploadsDirectory)) {
   fs.mkdirSync(uploadsDirectory, { recursive: true });

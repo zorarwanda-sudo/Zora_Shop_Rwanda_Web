@@ -50,6 +50,8 @@ export interface Product {
   category_id: number | null;
   category_ids?: number[];
   cat_name?: string;
+  cat_name_en?: string;
+  cat_name_rw?: string;
   category_name?: string;
   name: string;
   brand?: string;
@@ -83,6 +85,7 @@ export interface CartItem {
   quantity: number;
   color?: string;
   size?: string;
+  variant_name?: string | null;
   price: number;
   image: string;
 }

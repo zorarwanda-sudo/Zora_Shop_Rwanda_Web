@@ -1,135 +1,204 @@
 'use client';
 
-import React, { Suspense, useState } from 'react';
+import React, { Suspense, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { Header } from '@/components/layout/Header';
 import { Footer } from '@/components/layout/Footer';
 
+type TokenStatus = 'checking' | 'valid' | 'invalid' | 'error' | 'complete';
+const STRONG_PASSWORD = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[\W_]).{8,}$/;
+
 function ResetPasswordForm() {
   const searchParams = useSearchParams();
   const initialToken = searchParams.get('token') || '';
   const [token, setToken] = useState(initialToken);
+  const [tokenStatus, setTokenStatus] = useState<TokenStatus>('checking');
   const [password, setPassword] = useState('');
-  const [confirm, setConfirm] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  useEffect(() => {
+    const controller = new AbortController();
+    setToken(initialToken);
+    setError('');
+
+    if (!initialToken) {
+      setTokenStatus('invalid');
+      return () => controller.abort();
+    }
+
+    setTokenStatus('checking');
+    fetch(`/api/auth/reset-password?token=${encodeURIComponent(initialToken)}`, {
+      signal: controller.signal,
+    })
+      .then(async response => {
+        const data = await response.json();
+        if (!response.ok || data.status !== 'success') {
+          throw new Error(data.message || 'Unable to validate this reset link.');
+        }
+        if (!controller.signal.aborted) {
+          setTokenStatus(data.valid ? 'valid' : 'invalid');
+        }
+      })
+      .catch(requestError => {
+        if (controller.signal.aborted) return;
+        setTokenStatus('error');
+        setError(requestError instanceof Error ? requestError.message : 'Unable to validate this reset link.');
+      });
+
+    return () => controller.abort();
+  }, [initialToken]);
+
+  const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
     setError('');
     setMessage('');
-    if (password.length < 6) {
-      setError('Password must be at least 6 characters.');
-      return;
-    }
-    if (password !== confirm) {
+    if (password !== confirmPassword) {
       setError('Passwords do not match.');
       return;
     }
+    if (!STRONG_PASSWORD.test(password)) {
+      setError('Use at least 8 characters with an uppercase letter, a number, and a symbol.');
+      return;
+    }
+
     setLoading(true);
     try {
-      const res = await fetch('/api/auth/reset-password', {
+      const response = await fetch('/api/auth/reset-password', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ token, password }),
       });
-      const data = await res.json();
-      if (!res.ok || data.status !== 'success') {
-        throw new Error(data.message || 'Unable to reset password.');
+      const data = await response.json();
+      if (!response.ok || data.status !== 'success') {
+        throw new Error(data.message || 'Unable to reset your password.');
       }
       setMessage(data.message);
       setPassword('');
-      setConfirm('');
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Something went wrong.');
+      setConfirmPassword('');
+      setTokenStatus('complete');
+    } catch (requestError) {
+      setError(requestError instanceof Error ? requestError.message : 'Unable to reset your password.');
     } finally {
       setLoading(false);
     }
   };
 
   return (
-    <div
-      className="card border-0 shadow-sm p-4 p-md-5 w-100"
-      style={{ maxWidth: '460px', background: 'var(--card)', borderRadius: '18px' }}
-    >
-      <div className="text-center mb-4">
-        <div
-          className="mx-auto mb-3 d-flex align-items-center justify-content-center rounded-circle"
-          style={{ width: '56px', height: '56px', background: 'var(--accent3)', color: 'var(--accent)' }}
-        >
-          <i className="fas fa-lock fa-lg"></i>
-        </div>
-        <h1 className="h4 fw-bold mb-1">Reset Password</h1>
-        <p className="text-muted small mb-0">Choose a strong new password for your account.</p>
-      </div>
+    <section className="modal-box php-auth-card" aria-labelledby="reset-password-title">
+      <h1 id="reset-password-title" className="modal-title">Reset Password</h1>
+      <p className="text-sm text-muted-custom mb-4" style={{ fontSize: '0.85rem' }}>
+        Create a secure new password for your account
+      </p>
 
-      {message && (
-        <div className="alert alert-success small">
-          {message}{' '}
-          <Link href="/login" className="fw-bold d-block mt-1">
-            Sign in now &rarr;
-          </Link>
+      {tokenStatus === 'checking' && (
+        <div className="text-center py-4" role="status">
+          <span className="spinner-border text-primary" aria-hidden="true"></span>
+          <span className="visually-hidden">Checking reset link…</span>
         </div>
       )}
-      {error && <div className="alert alert-danger small">{error}</div>}
-
-      <form onSubmit={handleSubmit}>
-        {!initialToken && (
-          <div className="mb-3">
-            <label className="form-label small fw-semibold">Reset Token</label>
-            <input
-              type="text"
-              className="form-control"
-              value={token}
-              onChange={e => setToken(e.target.value)}
-              required
-            />
-          </div>
-        )}
-        <div className="mb-3">
-          <label className="form-label small fw-semibold">New Password</label>
-          <input
-            type="password"
-            className="form-control"
-            value={password}
-            onChange={e => setPassword(e.target.value)}
-            minLength={6}
-            required
-          />
+      {tokenStatus === 'invalid' && (
+        <div className="php-auth-alert php-auth-alert-danger mb-4" role="alert">
+          <i className="fas fa-exclamation-triangle me-1" aria-hidden="true"></i>
+          This password reset link is invalid or has expired. Please request a new one.
         </div>
-        <div className="mb-3">
-          <label className="form-label small fw-semibold">Confirm New Password</label>
-          <input
-            type="password"
-            className="form-control"
-            value={confirm}
-            onChange={e => setConfirm(e.target.value)}
-            minLength={6}
-            required
-          />
+      )}
+      {tokenStatus === 'error' && error && (
+        <div className="php-auth-alert php-auth-alert-danger mb-4" role="alert">
+          <i className="fas fa-exclamation-circle me-1" aria-hidden="true"></i> {error}
         </div>
-        <button type="submit" className="btn btn-primary w-100 fw-semibold py-2" disabled={loading}>
-          {loading ? 'Updating...' : 'Update Password'}
-        </button>
-      </form>
+      )}
+      {message && (
+        <div className="php-auth-alert php-auth-alert-success mb-3" role="status">
+          <i className="fas fa-check-circle me-1" aria-hidden="true"></i> {message}{' '}
+          <Link href="/login" className="fw-bold d-block mt-1">Sign in now &rarr;</Link>
+        </div>
+      )}
+      {tokenStatus === 'valid' && (
+        <>
+          {error && (
+            <div className="php-auth-alert php-auth-alert-danger mb-3" role="alert">
+              <i className="fas fa-exclamation-circle me-1" aria-hidden="true"></i> {error}
+            </div>
+          )}
+          <form onSubmit={handleSubmit}>
+            <label className="form-label-custom" htmlFor="new-password">New Password</label>
+            <div className="auth-password-wrap mb-3">
+              <input
+                id="new-password"
+                className="form-input"
+                type={showPassword ? 'text' : 'password'}
+                value={password}
+                onChange={event => setPassword(event.target.value)}
+                placeholder="8+ chars, uppercase, number, symbol"
+                autoComplete="new-password"
+                minLength={8}
+                required
+                autoFocus
+              />
+              <button
+                type="button"
+                className="auth-password-toggle"
+                onClick={() => setShowPassword(v => !v)}
+                aria-label={showPassword ? 'Hide password' : 'Show password'}
+              >
+                <i className={`fas ${showPassword ? 'fa-eye-slash' : 'fa-eye'}`}></i>
+              </button>
+            </div>
+            <label className="form-label-custom" htmlFor="confirm-password">Confirm Password</label>
+            <div className="auth-password-wrap mb-4">
+              <input
+                id="confirm-password"
+                className="form-input"
+                type={showConfirmPassword ? 'text' : 'password'}
+                value={confirmPassword}
+                onChange={event => setConfirmPassword(event.target.value)}
+                placeholder="Confirm Password"
+                autoComplete="new-password"
+                minLength={8}
+                required
+              />
+              <button
+                type="button"
+                className="auth-password-toggle"
+                onClick={() => setShowConfirmPassword(v => !v)}
+                aria-label={showConfirmPassword ? 'Hide password' : 'Show password'}
+              >
+                <i className={`fas ${showConfirmPassword ? 'fa-eye-slash' : 'fa-eye'}`}></i>
+              </button>
+            </div>
+            <button type="submit" className="btn-primary-full mt-2" disabled={loading}>
+              {loading ? 'Updating…' : 'Reset Password'}
+            </button>
+          </form>
+        </>
+      )}
+      {tokenStatus !== 'valid' && tokenStatus !== 'complete' && (
+        <Link href="/forgot-password" className="btn-primary-full text-center text-decoration-none d-block">
+          Request New Link
+        </Link>
+      )}
 
-      <div className="text-center mt-4 small">
-        <Link href="/login" className="text-decoration-none">
-          <i className="fas fa-arrow-left me-1"></i> Back to Sign In
+      <div className="text-center mt-4 pt-2">
+        <Link href="/login" className="auth-back-link">
+          <i className="fas fa-arrow-left me-1" aria-hidden="true"></i>Back to Login
         </Link>
       </div>
-    </div>
+    </section>
   );
 }
 
 export default function ResetPasswordPage() {
   return (
-    <div style={{ minHeight: '100vh', display: 'flex', flexDirection: 'column', background: 'var(--bg)' }}>
+    <div className="d-flex flex-column min-vh-100" style={{ background: 'var(--bg)' }}>
       <Header />
       <main className="container py-5 flex-grow-1 d-flex align-items-center justify-content-center">
-        <Suspense fallback={<div className="spinner-border text-primary" />}>
+        <Suspense fallback={<div className="spinner-border text-primary" role="status" />}>
           <ResetPasswordForm />
         </Suspense>
       </main>

@@ -1,3 +1,4 @@
+import type { PoolClient } from 'pg';
 import { query, getClient } from './postgres';
 import { hashPassword } from '../utils/auth';
 import {
@@ -12,6 +13,9 @@ import {
   StoreSettings,
   OrderStatus
 } from '../types';
+
+let expiredOrderSweepAt = 0;
+let expiredOrderSweepPromise: Promise<number> | null = null;
 
 function parseJsonField<T>(field: any, fallback: T): T {
   if (!field) return fallback;
@@ -42,6 +46,7 @@ function parseTags(tagField: any): string[] {
 /* ==================== PRODUCTS ==================== */
 export async function pgGetProducts(options?: {
   categoryId?: number;
+  categoryIds?: number[];
   search?: string;
   isFeatured?: boolean;
   isNew?: boolean;
@@ -49,6 +54,7 @@ export async function pgGetProducts(options?: {
   offset?: number;
   sort?: string;
   status?: 'active' | 'draft' | 'all';
+  availableOnly?: boolean;
 }): Promise<{ products: Product[]; total: number }> {
   const conditions: string[] = [];
   const params: any[] = [];
@@ -57,6 +63,12 @@ export async function pgGetProducts(options?: {
   if (options?.categoryId) {
     conditions.push(`p.category_id = $${paramIdx++}`);
     params.push(options.categoryId);
+  }
+
+  if (options?.categoryIds?.length) {
+    conditions.push(`(p.category_id = ANY($${paramIdx}) OR EXISTS (SELECT 1 FROM product_categories pc WHERE pc.product_id = p.id AND pc.category_id = ANY($${paramIdx})))`);
+    params.push(options.categoryIds);
+    paramIdx++;
   }
 
   if (options?.search) {
@@ -80,15 +92,25 @@ export async function pgGetProducts(options?: {
     params.push(options?.status ?? 'active');
   }
 
+  if (options?.availableOnly) {
+    conditions.push(`(
+      COALESCE(p.stock, 0) > 0
+      OR EXISTS (SELECT 1 FROM product_images pi WHERE pi.product_id = p.id AND COALESCE(pi.stock, 0) > 0)
+      OR EXISTS (SELECT 1 FROM product_inventory inv WHERE inv.product_id = p.id AND COALESCE(inv.stock, 0) > 0)
+    )`);
+  }
+
   const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
 
-  let orderBy = 'p.created_at DESC';
+  let orderBy = 'p.created_at DESC, p.id DESC';
   if (options?.sort === 'price_asc') {
     orderBy = 'COALESCE(p.discount_price, p.price) ASC';
   } else if (options?.sort === 'price_desc') {
     orderBy = 'COALESCE(p.discount_price, p.price) DESC';
   } else if (options?.sort === 'newest') {
-    orderBy = 'p.created_at DESC';
+    orderBy = 'p.created_at DESC, p.id DESC';
+  } else if (options?.sort === 'id_asc') {
+    orderBy = 'p.id ASC';
   }
 
   const countSql = `SELECT COUNT(*) as count FROM products p ${whereClause}`;
@@ -110,6 +132,8 @@ export async function pgGetProducts(options?: {
       p.id,
       p.category_id,
       c.name AS cat_name,
+      c.name_en AS cat_name_en,
+      c.name_rw AS cat_name_rw,
       p.name,
       COALESCE(p.brand, '') AS brand,
       COALESCE(p.sku, '') AS sku,
@@ -232,6 +256,8 @@ export async function pgGetProductById(id: number): Promise<Product | null> {
     category_id: row.category_id,
     category_ids: categoryIds,
     cat_name: row.cat_name || 'Uncategorized',
+    cat_name_en: row.cat_name_en || row.cat_name || 'Uncategorized',
+    cat_name_rw: row.cat_name_rw || row.cat_name || 'Uncategorized',
     name: row.name,
     brand: row.brand || '',
     sku: row.sku || '',
@@ -641,6 +667,7 @@ export async function pgGetOrders(options?: {
   riderId?: number;
   search?: string;
 }): Promise<Order[]> {
+  await pgProcessExpiredOrders();
   const conditions: string[] = [];
   const params: any[] = [];
   let paramIdx = 1;
@@ -750,7 +777,7 @@ export async function pgGetOrders(options?: {
     shipping_method: row.shipping_method || 'Standard Delivery',
     shipping_fee: 0,
     payment_method: row.payment_method || 'Cash on Delivery',
-    payment_status: 'Paid',
+    payment_status: 'Pending',
     status: row.status as OrderStatus,
     rider_id: row.rider_id,
     rider_name: row.rider_name,
@@ -769,6 +796,7 @@ export async function pgGetOrders(options?: {
 }
 
 export async function pgGetOrderByNumber(orderNumber: string): Promise<Order | null> {
+  await pgProcessExpiredOrders();
   const clean = orderNumber.trim();
   const sql = `
     SELECT 
@@ -821,7 +849,7 @@ export async function pgGetOrderByNumber(orderNumber: string): Promise<Order | n
     shipping_method: row.shipping_method || 'Standard Delivery',
     shipping_fee: 0,
     payment_method: row.payment_method || 'Cash on Delivery',
-    payment_status: 'Paid',
+    payment_status: 'Pending',
     status: row.status as OrderStatus,
     rider_id: row.rider_id,
     rider_name: row.rider_name,
@@ -850,10 +878,222 @@ export async function pgGetOrderByNumber(orderNumber: string): Promise<Order | n
   };
 }
 
-export async function pgCreateOrder(data: Omit<Order, 'id' | 'order_number' | 'created_at' | 'status'>): Promise<Order> {
+export class OrderValidationError extends Error {
+  constructor(message: string, readonly statusCode = 400) {
+    super(message);
+    this.name = 'OrderValidationError';
+  }
+}
+
+type CheckoutLocationType = 'province' | 'district' | 'sector' | 'cell' | 'village';
+type OrderCreationData = Omit<Order, 'id' | 'order_number' | 'created_at' | 'status'> & {
+  location_ids?: Partial<Record<CheckoutLocationType, number>>;
+};
+
+export async function pgCreateOrder(data: OrderCreationData): Promise<Order> {
   const client = await getClient();
   try {
     await client.query('BEGIN');
+
+    const locationTypes: CheckoutLocationType[] = ['province', 'district', 'sector', 'cell', 'village'];
+    const locationIds = locationTypes.map(type => Number(data.location_ids?.[type]));
+    if (locationIds.some(id => !Number.isSafeInteger(id) || id <= 0)) {
+      throw new OrderValidationError('Please select your complete delivery location.');
+    }
+
+    const locationResult = await client.query(
+      'SELECT id, type, parent_id, name, delivery_fee::float FROM rwanda_locations WHERE id = ANY($1::int[])',
+      [locationIds]
+    );
+    const locationsById = new Map(locationResult.rows.map(location => [Number(location.id), location]));
+    const locations = locationTypes.map((type, index) => locationsById.get(locationIds[index]));
+    if (locations.some((location, index) =>
+      !location
+      || location.type !== locationTypes[index]
+      || (index === 0 ? location.parent_id !== null : Number(location.parent_id) !== locationIds[index - 1])
+    )) {
+      throw new OrderValidationError('The selected delivery location is invalid.');
+    }
+
+    const locationFee = [...locations]
+      .reverse()
+      .find(location => Number(location?.delivery_fee) > 0)?.delivery_fee ?? 0;
+    let deliveryMethodName = 'Fee Delivery';
+    let deliveryMethodFee = 0;
+    if (data.delivery_method_id) {
+      const methodResult = await client.query(
+        'SELECT name, price::float FROM delivery_methods WHERE id = $1 AND is_active = TRUE',
+        [data.delivery_method_id]
+      );
+      if (!methodResult.rows[0]) {
+        throw new OrderValidationError('The selected delivery method is no longer available.');
+      }
+      deliveryMethodName = methodResult.rows[0].name;
+      deliveryMethodFee = Number(methodResult.rows[0].price) || 0;
+    }
+
+    const settingsResult = await client.query(
+      `SELECT setting_key, setting_value FROM settings
+       WHERE setting_key IN ('global_delivery_days', 'auto_cancel_unit')`
+    );
+    const settings = new Map<string, string>(
+      settingsResult.rows.map(setting => [setting.setting_key, String(setting.setting_value || '')])
+    );
+    const cancelDelay = Number.parseInt(settings.get('global_delivery_days') || '0', 10);
+    const cancelUnit = settings.get('auto_cancel_unit') || 'days';
+    const unitMilliseconds = cancelUnit === 'minutes' ? 60_000 : cancelUnit === 'hours' ? 3_600_000 : 86_400_000;
+    const deliveryDeadline = Number.isFinite(cancelDelay) && cancelDelay > 0
+      ? new Date(Date.now() + cancelDelay * unitMilliseconds)
+      : null;
+
+    const calculatedItems: OrderItem[] = [];
+    let subtotal = 0;
+    for (const item of data.items) {
+      const quantity = Number(item.quantity);
+      if (!Number.isSafeInteger(quantity) || quantity <= 0) {
+        throw new OrderValidationError('Order quantities must be positive whole numbers.');
+      }
+
+      const productResult = await client.query(
+        `SELECT id, name, image, price::float, discount_price::float, discount_expiry, stock, status
+         FROM products WHERE id = $1 FOR UPDATE`,
+        [item.product_id]
+      );
+      const product = productResult.rows[0];
+      if (!product || product.status !== 'active') {
+        throw new OrderValidationError('One or more products in your cart are no longer available.', 409);
+      }
+
+      const color = String(item.color || '').trim();
+      const size = String(item.size || '').trim();
+      const variantName = String(item.variant_name || '').trim();
+      let variation: any = null;
+      const variationQueries = [
+        variantName && color
+          ? ['SELECT id, price::float, stock, sizes FROM product_images WHERE product_id = $1 AND variant_name = $2 AND color_name = $3 AND is_gallery = FALSE ORDER BY id LIMIT 1 FOR UPDATE', [product.id, variantName, color]]
+          : null,
+        variantName
+          ? ['SELECT id, price::float, stock, sizes FROM product_images WHERE product_id = $1 AND variant_name = $2 AND is_gallery = FALSE ORDER BY id LIMIT 1 FOR UPDATE', [product.id, variantName]]
+          : null,
+        color
+          ? ['SELECT id, price::float, stock, sizes FROM product_images WHERE product_id = $1 AND color_name = $2 AND is_gallery = FALSE ORDER BY id LIMIT 1 FOR UPDATE', [product.id, color]]
+          : null,
+        item.image && item.image !== product.image
+          ? ['SELECT id, price::float, stock, sizes FROM product_images WHERE product_id = $1 AND image_path = $2 AND is_gallery = FALSE ORDER BY id LIMIT 1 FOR UPDATE', [product.id, item.image]]
+          : null,
+      ].filter((entry): entry is [string, unknown[]] => entry !== null);
+
+      for (const [sql, params] of variationQueries) {
+        const result = await client.query(sql, params);
+        if (result.rows[0]) {
+          variation = result.rows[0];
+          break;
+        }
+      }
+
+      if (size && variation?.sizes) {
+        const rawSizes = String(variation.sizes).trim();
+        let sizes: string[] = [];
+        try {
+          const parsed = JSON.parse(rawSizes);
+          sizes = Array.isArray(parsed) ? parsed.map(value =>
+            typeof value === 'object' && value !== null ? String(value.size || '') : String(value)
+          ) : [];
+        } catch {
+          sizes = rawSizes.split(',');
+        }
+        if (sizes.length && !sizes.some(value => value.trim().toLowerCase() === size.toLowerCase())) {
+          throw new OrderValidationError('The selected product variation is no longer available.', 409);
+        }
+      }
+
+      const inventoryColors = [...new Set([
+        variantName && color ? `${variantName} - ${color}` : '',
+        color,
+        variantName,
+      ].filter(Boolean))];
+      let inventory: any = null;
+      if (size && inventoryColors.length) {
+        for (const inventoryColor of inventoryColors) {
+          const result = await client.query(
+            `SELECT id, price::float, stock FROM product_inventory
+             WHERE product_id = $1 AND color_name = $2 AND size_name = $3
+             FOR UPDATE`,
+            [product.id, inventoryColor, size]
+          );
+          if (result.rows[0]) {
+            inventory = result.rows[0];
+            break;
+          }
+        }
+      }
+
+      const availableStock = inventory?.stock ?? variation?.stock ?? product.stock;
+      if (Number(availableStock) < quantity) {
+        throw new OrderValidationError(`Not enough stock is available for ${product.name}.`, 409);
+      }
+
+      const discountIsActive = Number(product.discount_price) > 0
+        && (!product.discount_expiry || new Date(product.discount_expiry).getTime() > Date.now());
+      const basePrice = discountIsActive ? Number(product.discount_price) : Number(product.price);
+      const variationPrice = Number(inventory?.price) > 0
+        ? Number(inventory.price)
+        : Number(variation?.price) > 0 ? Number(variation.price) : basePrice;
+      const calculatedItem = {
+        ...item,
+        product_name: product.name,
+        image: item.image || product.image,
+        color,
+        size,
+        quantity,
+        price: variationPrice,
+      };
+      calculatedItems.push(calculatedItem);
+      subtotal += quantity * variationPrice;
+
+      await client.query(
+        'UPDATE products SET stock = GREATEST(0, stock - $1) WHERE id = $2',
+        [quantity, product.id]
+      );
+      if (inventory) {
+        await client.query(
+          'UPDATE product_inventory SET stock = GREATEST(0, stock - $1) WHERE id = $2',
+          [quantity, inventory.id]
+        );
+      }
+      if (variation && variation.stock !== null) {
+        await client.query(
+          'UPDATE product_images SET stock = GREATEST(0, stock - $1) WHERE id = $2',
+          [quantity, variation.id]
+        );
+      }
+    }
+
+    let discount = 0;
+    const couponCode = String(data.coupon_code || '').trim();
+    if (couponCode) {
+      const couponResult = await client.query(
+        `SELECT product_id, discount_type, discount_value::float
+         FROM coupons
+         WHERE UPPER(code) = UPPER($1) AND is_active = TRUE
+           AND (expiry_date IS NULL OR expiry_date > CURRENT_TIMESTAMP)`,
+        [couponCode]
+      );
+      const coupon = couponResult.rows[0];
+      if (coupon) {
+        const eligibleSubtotal = coupon.product_id
+          ? calculatedItems.filter(item => Number(item.product_id) === Number(coupon.product_id))
+              .reduce((sum, item) => sum + item.quantity * item.price, 0)
+          : subtotal;
+        if (eligibleSubtotal > 0) {
+          discount = coupon.discount_type === 'percentage'
+            ? Math.round(eligibleSubtotal * Number(coupon.discount_value) / 100)
+            : Math.min(eligibleSubtotal, Number(coupon.discount_value));
+        }
+      }
+    }
+    const shippingFee = Number(locationFee) + deliveryMethodFee;
+    const totalAmount = Math.max(0, subtotal + shippingFee - discount);
 
     const randNum = Math.floor(1000 + Math.random() * 9000);
     const orderNumber = `ORD-${randNum}`;
@@ -862,33 +1102,43 @@ export async function pgCreateOrder(data: Omit<Order, 'id' | 'order_number' | 'c
       INSERT INTO orders (
         order_number, user_id, guest_email, total_amount, shipping_phone,
         shipping_name, shipping_address, shipping_city, shipping_state,
-        shipping_country, shipping_method, payment_method, status, order_notes,
-        created_at
-      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, NOW())
+        shipping_country, shipping_method, delivery_method_id, payment_method,
+        status, order_notes, shipping_gate, delivery_deadline, shipping_province,
+        shipping_district, shipping_sector, shipping_cell, shipping_village,
+        stock_deducted, created_at
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, TRUE, NOW())
       RETURNING id, created_at
     `;
     const orderRes = await client.query(orderSql, [
       orderNumber,
       data.user_id ?? null,
       data.customer_email ?? null,
-      data.total_amount,
+      totalAmount,
       data.customer_phone ?? null,
       data.customer_name,
-      data.shipping_address,
-      data.shipping_district || 'Kigali',
-      data.shipping_province || 'Kigali',
+      `${locations[4]!.name}, ${locations[3]!.name}`,
+      `${locations[2]!.name}, ${locations[1]!.name}`,
+      locations[0]!.name,
       'Rwanda',
-      data.shipping_method || 'Standard Delivery',
+      deliveryMethodName,
+      data.delivery_method_id ?? null,
       data.payment_method || 'Cash on Delivery',
       'Pending',
-      data.order_notes || null
+      data.order_notes || null,
+      data.shipping_gate || null,
+      deliveryDeadline,
+      locationIds[0],
+      locationIds[1],
+      locationIds[2],
+      locationIds[3],
+      locationIds[4],
     ]);
 
     const orderId = orderRes.rows[0].id;
     const createdAt = orderRes.rows[0].created_at;
 
     const insertedItems: OrderItem[] = [];
-    for (const item of data.items) {
+    for (const item of calculatedItems) {
       const itemSql = `
         INSERT INTO order_items (order_id, product_id, size, color, quantity, price)
         VALUES ($1, $2, $3, $4, $5, $6)
@@ -903,12 +1153,6 @@ export async function pgCreateOrder(data: Omit<Order, 'id' | 'order_number' | 'c
         item.price
       ]);
 
-      // Deduct stock
-      await client.query(
-        'UPDATE products SET stock = GREATEST(0, stock - $1) WHERE id = $2',
-        [item.quantity, item.product_id]
-      );
-
       insertedItems.push({
         ...item,
         id: itemRes.rows[0].id,
@@ -920,6 +1164,11 @@ export async function pgCreateOrder(data: Omit<Order, 'id' | 'order_number' | 'c
 
     return {
       ...data,
+      subtotal,
+      discount_amount: discount,
+      shipping_fee: shippingFee,
+      total_amount: totalAmount,
+      shipping_method: deliveryMethodName,
       id: orderId,
       order_number: orderNumber,
       status: 'Pending',
@@ -934,14 +1183,172 @@ export async function pgCreateOrder(data: Omit<Order, 'id' | 'order_number' | 'c
   }
 }
 
+async function restockOrderItems(client: PoolClient, orderId: number): Promise<boolean> {
+  const orderResult = await client.query(
+    'SELECT restocked FROM orders WHERE id = $1 FOR UPDATE',
+    [orderId]
+  );
+  if (!orderResult.rows[0] || orderResult.rows[0].restocked) return false;
+
+  const itemsResult = await client.query(
+    'SELECT product_id, color, size, quantity FROM order_items WHERE order_id = $1',
+    [orderId]
+  );
+  for (const item of itemsResult.rows) {
+    const quantity = Number(item.quantity);
+    if (!Number.isSafeInteger(quantity) || quantity <= 0) continue;
+    const color = String(item.color || '').trim();
+    const size = String(item.size || '').trim();
+
+    await client.query('UPDATE products SET stock = stock + $1 WHERE id = $2', [quantity, item.product_id]);
+    if (color && size) {
+      await client.query(
+        'UPDATE product_inventory SET stock = stock + $1 WHERE product_id = $2 AND color_name = $3 AND size_name = $4',
+        [quantity, item.product_id, color, size]
+      );
+    } else if (color) {
+      await client.query(
+        'UPDATE product_inventory SET stock = stock + $1 WHERE product_id = $2 AND color_name = $3',
+        [quantity, item.product_id, color]
+      );
+    } else if (size) {
+      await client.query(
+        'UPDATE product_inventory SET stock = stock + $1 WHERE product_id = $2 AND size_name = $3',
+        [quantity, item.product_id, size]
+      );
+    }
+
+    if (color) {
+      await client.query(
+        'UPDATE product_images SET stock = stock + $1 WHERE product_id = $2 AND color_name = $3 AND is_gallery = FALSE AND stock IS NOT NULL',
+        [quantity, item.product_id, color]
+      );
+    } else if (size) {
+      await client.query(
+        `UPDATE product_images SET stock = COALESCE(stock, 0) + $1
+         WHERE product_id = $2 AND position(LOWER($3) in LOWER(COALESCE(sizes, ''))) > 0
+           AND is_gallery = FALSE AND stock IS NOT NULL`,
+        [quantity, item.product_id, size]
+      );
+    }
+  }
+
+  await client.query('UPDATE orders SET restocked = TRUE WHERE id = $1', [orderId]);
+  return true;
+}
+
+export async function pgProcessExpiredOrders(): Promise<number> {
+  if (Date.now() - expiredOrderSweepAt < 60_000) return 0;
+  if (expiredOrderSweepPromise) return expiredOrderSweepPromise;
+
+  expiredOrderSweepPromise = (async () => {
+    const client = await getClient();
+    try {
+      await client.query('BEGIN');
+      const expired = await client.query(
+        `SELECT id, order_number, user_id
+         FROM orders
+         WHERE status = 'Pending' AND delivery_deadline IS NOT NULL
+           AND delivery_deadline <= CURRENT_TIMESTAMP
+         ORDER BY id
+         FOR UPDATE SKIP LOCKED`
+      );
+
+      for (const order of expired.rows) {
+        const reason = 'Order was automatically cancelled because the confirmation/payment time limit expired.';
+        const orderNumber = order.order_number || `ORD-${order.id}`;
+        const updated = await client.query(
+          `UPDATE orders
+           SET status = 'Cancelled', cancel_reason = $1, cancelled_at = CURRENT_TIMESTAMP,
+               cancelled_by = NULL, cancelled_by_name = 'System (Auto-Cancel)', cancelled_by_role = 'system'
+           WHERE id = $2 AND status = 'Pending'`,
+          [reason, order.id]
+        );
+        if (!updated.rowCount) continue;
+
+        await restockOrderItems(client, Number(order.id));
+        await client.query(
+          `INSERT INTO activity_logs
+           (actor_id, actor_name, actor_role, action_type, entity_type, entity_id, entity_ref, description, metadata, created_at)
+           VALUES (NULL, 'System (Auto-Cancel)', 'system', 'order_auto_cancelled', 'order', $1, $2, $3, $4, CURRENT_TIMESTAMP)`,
+          [
+            order.id,
+            String(orderNumber),
+            `Order #${orderNumber} was automatically cancelled because the pending deadline expired.`,
+            JSON.stringify({ reason }),
+          ]
+        );
+        await client.query(
+          `INSERT INTO admin_notifications (message, link)
+           VALUES ($1, '/admin/orders')`,
+          [`Order #${orderNumber} was automatically cancelled due to expiration time. Stock has been restored.`]
+        );
+        if (order.user_id) {
+          await client.query(
+            `INSERT INTO user_notifications (user_id, message, link)
+             VALUES ($1, $2, $3)`,
+            [
+              order.user_id,
+              `Your order #${orderNumber} was automatically cancelled because the allowed time expired. Ordered items were returned to stock.`,
+              `/order-track?order_number=${encodeURIComponent(String(orderNumber))}`,
+            ]
+          );
+        }
+      }
+
+      await client.query('COMMIT');
+      return expired.rowCount ?? 0;
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally {
+      client.release();
+    }
+  })();
+
+  try {
+    const processed = await expiredOrderSweepPromise;
+    expiredOrderSweepAt = Date.now();
+    return processed;
+  } finally {
+    expiredOrderSweepPromise = null;
+  }
+}
+
 export async function pgUpdateOrderStatus(orderId: number, status: OrderStatus, notes?: string): Promise<Order | null> {
-  const sql = `
-    UPDATE orders 
-    SET status = $1, order_notes = COALESCE($2, order_notes)
-    WHERE id = $3
-    RETURNING id, order_number
-  `;
-  const res = await query(sql, [status, notes ?? null, orderId]);
+  const client = await getClient();
+  try {
+    await client.query('BEGIN');
+    const res = await client.query(
+      `UPDATE orders
+       SET status = $1, order_notes = COALESCE($2, order_notes)
+       WHERE id = $3
+       RETURNING order_number`,
+      [status, notes ?? null, orderId]
+    );
+    if (!res.rows[0]) {
+      await client.query('COMMIT');
+      return null;
+    }
+    if (status === 'Cancelled') await restockOrderItems(client, orderId);
+    await client.query('COMMIT');
+    return pgGetOrderByNumber(res.rows[0].order_number);
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+export async function pgSubmitOrderForDeliveryApproval(orderId: number, proofFilename?: string): Promise<Order | null> {
+  const res = await query(
+    `UPDATE orders
+     SET status = 'Delivery Requested', delivery_proof = COALESCE($2, delivery_proof)
+     WHERE id = $1 AND status = 'Shipped'
+     RETURNING order_number`,
+    [orderId, proofFilename ?? null]
+  );
   if (res.rows.length === 0) return null;
   return pgGetOrderByNumber(res.rows[0].order_number);
 }
@@ -960,6 +1367,16 @@ export async function pgAssignOrderRider(orderId: number, riderId: number | null
 
 export async function pgSoftDeleteOrder(orderId: number): Promise<boolean> {
   const res = await query('UPDATE orders SET deleted_at = NOW() WHERE id = $1', [orderId]);
+  return (res.rowCount ?? 0) > 0;
+}
+
+export async function pgRemoveOrderFromUserHistory(orderId: number, userId: number): Promise<boolean> {
+  const res = await query(
+    `UPDATE orders
+     SET user_id = NULL
+     WHERE id = $1 AND user_id = $2 AND status IN ('Delivered', 'Cancelled')`,
+    [orderId, userId]
+  );
   return (res.rowCount ?? 0) > 0;
 }
 
@@ -1026,9 +1443,15 @@ export async function pgGetCoupons(): Promise<Coupon[]> {
   }));
 }
 
-export async function pgValidateCoupon(code: string, subtotal: number): Promise<{ valid: boolean; discount: number; message: string }> {
+export async function pgValidateCoupon(
+  code: string,
+  subtotal: number,
+  productSubtotals: Record<number, number> = {}
+): Promise<{ valid: boolean; discount: number; message: string }> {
   const res = await query(
-    'SELECT * FROM coupons WHERE UPPER(code) = UPPER($1) AND is_active = TRUE',
+    `SELECT * FROM coupons
+     WHERE UPPER(code) = UPPER($1) AND is_active = TRUE
+       AND (expiry_date IS NULL OR expiry_date > CURRENT_TIMESTAMP)`,
     [code.trim()]
   );
   if (res.rows.length === 0) {
@@ -1036,11 +1459,18 @@ export async function pgValidateCoupon(code: string, subtotal: number): Promise<
   }
 
   const coupon = res.rows[0];
+  const eligibleSubtotal = coupon.product_id
+    ? Number(productSubtotals[Number(coupon.product_id)] || 0)
+    : subtotal;
+  if (eligibleSubtotal <= 0) {
+    return { valid: false, discount: 0, message: 'This coupon does not apply to products in your cart.' };
+  }
+
   let discount = 0;
   if (coupon.discount_type === 'percentage') {
-    discount = Math.round((subtotal * parseFloat(coupon.discount_value)) / 100);
+    discount = Math.round((eligibleSubtotal * parseFloat(coupon.discount_value)) / 100);
   } else {
-    discount = parseFloat(coupon.discount_value);
+    discount = Math.min(eligibleSubtotal, parseFloat(coupon.discount_value));
   }
 
   return { valid: true, discount, message: 'Coupon applied successfully!' };
@@ -1249,7 +1679,7 @@ export async function pgGetStoreSettings(): Promise<StoreSettings> {
     support_phone: map['support_phone'] || '+250 785 242 513',
     support_email: map['contact_email'] || 'zora@gmail.com',
     store_address: map['store_address'] || 'Kigali, Rwanda',
-    currency: 'RFW',
+    currency: 'RWF',
     site_font_family: map['site_font_family'] || "'DM Sans', sans-serif",
     free_shipping_threshold: 50000
   };
@@ -1623,7 +2053,7 @@ export async function pgGetTrashTableItems(itemType?: string, search?: string) {
   }
   const where = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
   const res = await query(
-    `SELECT id, item_type, item_id, item_identifier, item_title, item_summary, payload, deleted_by, deleted_by_name, deleted_at
+    `SELECT id, item_type, item_id, item_identifier, item_title, item_summary, deleted_by, deleted_by_name, deleted_at
      FROM trash ${where}
      ORDER BY deleted_at DESC`,
     params
@@ -1668,36 +2098,98 @@ export async function pgRestoreTrashTableItem(trashId: number): Promise<boolean>
   const item = res.rows[0];
 
   if (item.item_type === 'order') {
-    await query('UPDATE orders SET deleted_at = NULL WHERE id = $1', [item.item_id]);
-  } else if (item.payload) {
-    try {
-      const p = JSON.parse(item.payload);
-      if (item.item_type === 'category' && p.name) {
-        await query(
-          `INSERT INTO categories (id, parent_id, name, name_en, name_rw, icon, image)
-           VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT (id) DO NOTHING`,
-          [p.id ?? item.item_id, p.parent_id ?? null, p.name, p.name_en ?? p.name, p.name_rw ?? p.name, p.icon ?? 'fas fa-box', p.image ?? null]
-        );
-      } else if (item.item_type === 'product' && p.name) {
-        await query(
-          `INSERT INTO products (id, category_id, name, brand, sku, short_description, description, price, discount_price, image, stock, status, is_featured, is_new)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) ON CONFLICT (id) DO NOTHING`,
-          [p.id ?? item.item_id, p.category_id ?? null, p.name, p.brand ?? '', p.sku ?? '', p.short_description ?? '', p.description ?? '', p.price ?? 0, p.discount_price ?? null, p.image ?? 'default_product.jpg', p.stock ?? 0, p.status ?? 'active', !!p.is_featured, !!p.is_new]
-        );
-      } else if (item.item_type === 'coupon' && p.code) {
-        await query(
-          `INSERT INTO coupons (id, code, discount_type, discount_value, expiry_date, is_active)
-           VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (id) DO NOTHING`,
-          [p.id ?? item.item_id, p.code, p.discount_type ?? 'percentage', p.discount_value ?? 0, p.expiry_date ?? null, p.is_active ?? true]
-        );
-      }
-    } catch (err) {
-      console.warn('Payload restore skipped:', (err as Error).message);
+    const restored = await query('UPDATE orders SET deleted_at = NULL WHERE id = $1', [item.item_id]);
+    if (!restored.rowCount) return false;
+  } else if (item.item_type === 'page' || item.item_type === 'customer' || item.item_type === 'ticket') {
+    if (!item.payload) return false;
+    const payload = typeof item.payload === 'string' ? JSON.parse(item.payload) : item.payload;
+    let restored;
+    if (item.item_type === 'page' && payload.page?.title && payload.page?.slug) {
+      const page = payload.page;
+      restored = await query(
+        `INSERT INTO pages (id, title, subtitle, slug, content, banner_image, created_at, updated_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8) ON CONFLICT (id) DO NOTHING
+         RETURNING id`,
+        [
+          page.id ?? item.item_id,
+          page.title,
+          page.subtitle ?? null,
+          page.slug,
+          page.content ?? '',
+          page.banner_image ?? null,
+          page.created_at ?? new Date().toISOString(),
+          page.updated_at ?? new Date().toISOString(),
+        ]
+      );
+    } else if (item.item_type === 'customer' && payload.user?.email && payload.user?.password) {
+      const user = payload.user;
+      restored = await query(
+        `INSERT INTO users (id, first_name, last_name, email, password, role, phone, created_at, profile_picture)
+         VALUES ($1, $2, $3, $4, $5, 'user', $6, $7, $8)
+         ON CONFLICT (id) DO NOTHING RETURNING id`,
+        [
+          user.id ?? item.item_id,
+          user.first_name,
+          user.last_name,
+          user.email,
+          user.password,
+          user.phone ?? null,
+          user.created_at ?? new Date().toISOString(),
+          user.profile_picture ?? null,
+        ]
+      );
+    } else if (item.item_type === 'ticket' && payload.ticket?.subject) {
+      const ticket = payload.ticket;
+      restored = await query(
+        `INSERT INTO support_tickets (id, user_id, customer_name, customer_email, subject, message, status, created_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+         ON CONFLICT (id) DO NOTHING RETURNING id`,
+        [
+          ticket.id ?? item.item_id,
+          ticket.user_id ?? null,
+          ticket.customer_name,
+          ticket.customer_email,
+          ticket.subject,
+          ticket.message,
+          ticket.status ?? 'open',
+          ticket.created_at ?? new Date().toISOString(),
+        ]
+      );
+    } else {
+      return false;
     }
+    if (!restored.rowCount) return false;
+  } else if (item.payload) {
+    const p = typeof item.payload === 'string' ? JSON.parse(item.payload) : item.payload;
+    let restored;
+    if (item.item_type === 'category' && p.name) {
+      restored = await query(
+        `INSERT INTO categories (id, parent_id, name, name_en, name_rw, icon, image)
+         VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT (id) DO NOTHING RETURNING id`,
+        [p.id ?? item.item_id, p.parent_id ?? null, p.name, p.name_en ?? p.name, p.name_rw ?? p.name, p.icon ?? 'fas fa-box', p.image ?? null]
+      );
+    } else if (item.item_type === 'product' && p.name) {
+      restored = await query(
+        `INSERT INTO products (id, category_id, name, brand, sku, short_description, description, price, discount_price, image, stock, status, is_featured, is_new)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) ON CONFLICT (id) DO NOTHING RETURNING id`,
+        [p.id ?? item.item_id, p.category_id ?? null, p.name, p.brand ?? '', p.sku ?? '', p.short_description ?? '', p.description ?? '', p.price ?? 0, p.discount_price ?? null, p.image ?? 'default_product.jpg', p.stock ?? 0, p.status ?? 'active', !!p.is_featured, !!p.is_new]
+      );
+    } else if (item.item_type === 'coupon' && p.code) {
+      restored = await query(
+        `INSERT INTO coupons (id, code, discount_type, discount_value, expiry_date, is_active)
+         VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (id) DO NOTHING RETURNING id`,
+        [p.id ?? item.item_id, p.code, p.discount_type ?? 'percentage', p.discount_value ?? 0, p.expiry_date ?? null, p.is_active ?? true]
+      );
+    } else {
+      return false;
+    }
+    if (!restored.rowCount) return false;
+  } else {
+    return false;
   }
 
-  await query('DELETE FROM trash WHERE id = $1', [trashId]);
-  return true;
+  const deleted = await query('DELETE FROM trash WHERE id = $1', [trashId]);
+  return (deleted.rowCount ?? 0) > 0;
 }
 
 export async function pgDeleteTrashTableItem(trashId: number): Promise<boolean> {
@@ -1720,20 +2212,142 @@ export async function pgCancelOrder(
   reason: string,
   actor: { id?: number | null; name: string; role: string }
 ): Promise<Order | null> {
-  const res = await query(
-    `UPDATE orders
-     SET status = 'Cancelled',
-         cancel_reason = $1,
-         cancelled_at = NOW(),
-         cancelled_by = $2,
-         cancelled_by_name = $3,
-         cancelled_by_role = $4
-     WHERE id = $5
-     RETURNING order_number`,
-    [reason || 'Cancelled', actor.id ?? null, actor.name, actor.role, orderId]
-  );
-  if (!res.rows[0]) return null;
-  return pgGetOrderByNumber(res.rows[0].order_number);
+  const client = await getClient();
+  try {
+    await client.query('BEGIN');
+    const res = await client.query(
+      `UPDATE orders
+       SET status = 'Cancelled',
+           cancel_reason = $1,
+           cancelled_at = NOW(),
+           cancelled_by = $2,
+           cancelled_by_name = $3,
+           cancelled_by_role = $4
+       WHERE id = $5
+       RETURNING order_number`,
+      [reason || 'Cancelled', actor.id ?? null, actor.name, actor.role, orderId]
+    );
+    if (!res.rows[0]) {
+      await client.query('COMMIT');
+      return null;
+    }
+    await restockOrderItems(client, orderId);
+    await client.query('COMMIT');
+    return pgGetOrderByNumber(res.rows[0].order_number);
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+export async function pgUpdatePendingOrderLocation(
+  orderId: number,
+  userId: number,
+  locationIds: number[]
+): Promise<{ order: Order; old_fee: number; new_fee: number } | null> {
+  if (locationIds.length !== 5 || locationIds.some(id => !Number.isSafeInteger(id) || id <= 0)) {
+    throw new OrderValidationError('Please select the complete delivery location.');
+  }
+  const client = await getClient();
+  try {
+    await client.query('BEGIN');
+    const orderResult = await client.query(
+      `SELECT id, order_number, total_amount::float, shipping_province, shipping_district,
+              shipping_sector, shipping_cell, shipping_village, shipping_method
+       FROM orders
+       WHERE id = $1 AND user_id = $2 AND status = 'Pending'
+       FOR UPDATE`,
+      [orderId, userId]
+    );
+    if (!orderResult.rows[0]) {
+      await client.query('ROLLBACK');
+      return null;
+    }
+
+    const orderRow = orderResult.rows[0];
+    const oldIds = [
+      Number(orderRow.shipping_village),
+      Number(orderRow.shipping_cell),
+      Number(orderRow.shipping_sector),
+      Number(orderRow.shipping_district),
+      Number(orderRow.shipping_province),
+    ].filter(id => Number.isSafeInteger(id) && id > 0);
+    const allIds = [...locationIds];
+    const locationResult = await client.query(
+      'SELECT id, type, parent_id, name, delivery_fee::float FROM rwanda_locations WHERE id = ANY($1::int[])',
+      [allIds]
+    );
+    const locationsById = new Map(locationResult.rows.map(location => [Number(location.id), location]));
+    const types: CheckoutLocationType[] = ['province', 'district', 'sector', 'cell', 'village'];
+    for (let index = 0; index < types.length; index++) {
+      const location = locationsById.get(locationIds[index]);
+      if (!location || location.type !== types[index]) {
+        throw new OrderValidationError('The selected delivery location is invalid.');
+      }
+      if (index > 0 && Number(location.parent_id) !== locationIds[index - 1]) {
+        throw new OrderValidationError('The selected delivery location is invalid.');
+      }
+    }
+
+    const oldLocationResult = oldIds.length
+      ? await client.query(
+          'SELECT id, delivery_fee::float FROM rwanda_locations WHERE id = ANY($1::int[])',
+          [oldIds]
+        )
+      : { rows: [] };
+    const oldFeeById = new Map(oldLocationResult.rows.map(location => [Number(location.id), Number(location.delivery_fee) || 0]));
+    const oldFee = oldIds
+      .map(id => oldFeeById.get(id) || 0)
+      .find(fee => fee > 0) || 0;
+
+    const newFee = [...locationIds]
+      .reverse()
+      .map(id => Number(locationsById.get(id)?.delivery_fee) || 0)
+      .find(fee => fee > 0) || 0;
+
+    const province = locationsById.get(locationIds[0])!;
+    const district = locationsById.get(locationIds[1])!;
+    const sector = locationsById.get(locationIds[2])!;
+    const cell = locationsById.get(locationIds[3])!;
+    const village = locationsById.get(locationIds[4])!;
+    const newTotal = Math.max(0, Number(orderRow.total_amount) - oldFee + newFee);
+
+    await client.query(
+      `UPDATE orders
+       SET total_amount = $1,
+           shipping_address = $2,
+           shipping_city = $3,
+           shipping_state = $4,
+           shipping_province = $5,
+           shipping_district = $6,
+           shipping_sector = $7,
+           shipping_cell = $8,
+           shipping_village = $9
+       WHERE id = $10`,
+      [
+        newTotal,
+        `${village.name}, ${cell.name}`,
+        `${sector.name}, ${district.name}`,
+        province.name,
+        locationIds[0],
+        locationIds[1],
+        locationIds[2],
+        locationIds[3],
+        locationIds[4],
+        orderId,
+      ]
+    );
+    await client.query('COMMIT');
+    const order = await pgGetOrderByNumber(orderRow.order_number);
+    return order ? { order, old_fee: oldFee, new_fee: newFee } : null;
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally {
+    client.release();
+  }
 }
 
 /* ==================== STAFF / ROLES / SUPPORT / PAYMENTS ==================== */
@@ -1777,6 +2391,15 @@ export async function pgUpdateStaff(
   return res.rows[0] || null;
 }
 
+export async function pgUpdateCustomerPassword(id: number, password: string): Promise<boolean> {
+  const passwordHash = await hashPassword(password);
+  const result = await query(
+    "UPDATE users SET password = $1 WHERE id = $2 AND role = 'user' RETURNING id",
+    [passwordHash, id]
+  );
+  return (result.rowCount ?? 0) > 0;
+}
+
 export async function pgDeleteUser(id: number): Promise<boolean> {
   const res = await query('DELETE FROM users WHERE id = $1', [id]);
   return (res.rowCount ?? 0) > 0;
@@ -1793,6 +2416,43 @@ export async function pgUpdateSupportTicket(id: number, status: string) {
 export async function pgDeleteSupportTicket(id: number): Promise<boolean> {
   const res = await query('DELETE FROM support_tickets WHERE id = $1', [id]);
   return (res.rowCount ?? 0) > 0;
+}
+
+export async function pgArchiveSupportTicket(
+  id: number,
+  actor?: { id?: number | null; name?: string | null }
+): Promise<boolean> {
+  const client = await getClient();
+  try {
+    await client.query('BEGIN');
+    const result = await client.query('SELECT * FROM support_tickets WHERE id = $1 FOR UPDATE', [id]);
+    const ticket = result.rows[0];
+    if (!ticket) {
+      await client.query('COMMIT');
+      return false;
+    }
+    await client.query(
+      `INSERT INTO trash (item_type, item_id, item_identifier, item_title, item_summary, payload, deleted_by, deleted_by_name, deleted_at)
+       VALUES ('ticket', $1, $2, $3, $4, $5, $6, $7, NOW())`,
+      [
+        ticket.id,
+        `TKT-${ticket.id}`,
+        ticket.subject,
+        `${ticket.customer_name} (${ticket.customer_email}) • ${ticket.status}`,
+        JSON.stringify({ ticket }),
+        actor?.id ?? null,
+        actor?.name ?? null,
+      ]
+    );
+    await client.query('DELETE FROM support_tickets WHERE id = $1', [id]);
+    await client.query('COMMIT');
+    return true;
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally {
+    client.release();
+  }
 }
 
 export async function pgDeletePayment(id: number): Promise<boolean> {

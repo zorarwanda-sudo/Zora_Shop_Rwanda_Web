@@ -8,6 +8,7 @@ import { ProductCard } from '@/components/product/ProductCard';
 import { useCart } from '@/context/CartContext';
 import { useLanguage } from '@/context/LanguageContext';
 import { Product } from '@/types';
+import { productUrl } from '@/lib/productUrl';
 
 export default function CartPage() {
   const {
@@ -53,23 +54,13 @@ export default function CartPage() {
     <>
       <Header />
 
-      <div className="container py-4">
-        {/* Breadcrumbs */}
-        <nav style={{ fontSize: '0.82rem', color: 'var(--text3)', marginBottom: '1.5rem' }}>
-          <Link href="/" style={{ color: 'var(--text3)', textDecoration: 'none' }}>Home</Link>
-          <span className="mx-2">/</span>
-          <span className="gold" style={{ color: 'var(--accent)', fontWeight: 600 }}>Cart</span>
-        </nav>
-
-        <h1 className="mb-4" style={{ fontSize: '1.75rem', fontWeight: 800, color: 'var(--text)' }}>
-          Shopping Cart
-        </h1>
+      <div className="container py-5 cart-page">
+        <h2 className="section-title mb-4">Your Shopping Cart</h2>
 
         {cart.length === 0 ? (
           <div className="text-center py-5">
             <i className="fas fa-shopping-cart text-muted mb-3" style={{ fontSize: '4rem', opacity: 0.5 }}></i>
-            <h3 style={{ fontWeight: 700, color: 'var(--text)' }}>Your cart is empty</h3>
-            <p className="text-muted">Looks like you have not added anything to your cart yet.</p>
+            <h3 className="mt-4" style={{ fontWeight: 700, color: 'var(--text)' }}>Your cart is empty</h3>
             <Link href="/shop" className="btn-hero mt-3 text-decoration-none d-inline-block">
               Continue Shopping
             </Link>
@@ -79,13 +70,14 @@ export default function CartPage() {
             {/* Left Column: Cart Table */}
             <div className="col-lg-8">
               <div
-                className="admin-card p-3 shadow-sm"
+                className="admin-card p-3 shadow-sm cart-table-card"
                 style={{ background: 'var(--card)', borderRadius: '16px', border: '1px solid var(--border)' }}
               >
                 <div className="table-responsive">
                   <table className="table align-middle mb-0">
                     <thead>
                       <tr className="text-muted small text-uppercase" style={{ letterSpacing: '0.5px' }}>
+                        <th>Image</th>
                         <th>Product</th>
                         <th>Price</th>
                         <th>Quantity</th>
@@ -97,27 +89,22 @@ export default function CartPage() {
                       {cart.map(item => (
                         <tr key={item.cart_key}>
                           <td>
+                            <Link href={productUrl(item.product_id)}>
+                              <img
+                                src={`/uploads/${item.image}`}
+                                alt={item.product.name}
+                                className="cart-product-image"
+                                onError={e => {
+                                  (e.currentTarget as HTMLImageElement).src = '/uploads/default_product.jpg';
+                                }}
+                              />
+                            </Link>
+                          </td>
+                          <td>
                             <div className="d-flex align-items-center gap-3">
-                              <Link href={`/product/${item.product_id}`}>
-                                <img
-                                  src={`/uploads/${item.image}`}
-                                  alt={item.product.name}
-                                  style={{
-                                    width: '60px',
-                                    height: '60px',
-                                    objectFit: 'contain',
-                                    borderRadius: '8px',
-                                    border: '1px solid var(--border)',
-                                    background: '#ffffff'
-                                  }}
-                                  onError={e => {
-                                    (e.currentTarget as HTMLImageElement).src = '/uploads/default_product.jpg';
-                                  }}
-                                />
-                              </Link>
                               <div>
                                 <Link
-                                  href={`/product/${item.product_id}`}
+                                  href={productUrl(item.product_id)}
                                   className="text-decoration-none fw-bold"
                                   style={{ color: 'var(--text)', fontSize: '0.9rem' }}
                                 >
@@ -131,7 +118,7 @@ export default function CartPage() {
                             </div>
                           </td>
                           <td className="fw-semibold" style={{ fontSize: '0.9rem' }}>
-                            {item.price.toLocaleString()} RFW
+                            {item.price.toLocaleString()} RWF
                           </td>
                           <td>
                             <div
@@ -180,7 +167,7 @@ export default function CartPage() {
                             </div>
                           </td>
                           <td className="fw-bold" style={{ color: '#3b82f6', fontSize: '0.95rem' }}>
-                            {(item.price * item.quantity).toLocaleString()} RFW
+                            {(item.price * item.quantity).toLocaleString()} RWF
                           </td>
                           <td>
                             <button
@@ -256,14 +243,14 @@ export default function CartPage() {
 
             {/* Right Column: Order Summary Card */}
             <div className="col-lg-4">
-              <div className="order-summary-card">
+              <div className="order-summary-card cart-summary-card">
                 <h4 className="fw-bold mb-3" style={{ fontSize: '1.25rem', color: 'var(--text)' }}>
                   Order Summary
                 </h4>
 
                 <div className="d-flex justify-content-between py-2 border-bottom small">
                   <span className="text-muted">Subtotal</span>
-                  <span className="fw-bold">{subtotal.toLocaleString()} RFW</span>
+                  <span className="fw-bold">{subtotal.toLocaleString()} RWF</span>
                 </div>
 
                 {discount > 0 && (
@@ -279,19 +266,19 @@ export default function CartPage() {
                         <i className="fas fa-times-circle"></i>
                       </button>
                     </span>
-                    <span className="fw-bold">-{discount.toLocaleString()} RFW</span>
+                    <span className="fw-bold">-{discount.toLocaleString()} RWF</span>
                   </div>
                 )}
 
                 <div className="d-flex justify-content-between py-2 border-bottom small">
-                  <span className="text-muted">Shipping</span>
+                  <span className="text-muted">Delivery Fee</span>
                   <span className="text-muted">Calculated at checkout</span>
                 </div>
 
                 <div className="d-flex justify-content-between py-3 my-1">
                   <span className="fw-bold fs-5">Total</span>
                   <span className="fw-bold fs-5" style={{ color: '#3b82f6' }}>
-                    {total.toLocaleString()} RFW
+                    {total.toLocaleString()} RWF
                   </span>
                 </div>
 
@@ -312,7 +299,7 @@ export default function CartPage() {
         )}
 
         {/* Recommended Products */}
-        {relatedProducts.length > 0 && (
+        {cart.length > 0 && relatedProducts.length > 0 && (
           <div className="mt-5 pt-4 border-top">
             <h3 className="section-title mb-4" style={{ fontSize: '1.4rem' }}>
               Discover More

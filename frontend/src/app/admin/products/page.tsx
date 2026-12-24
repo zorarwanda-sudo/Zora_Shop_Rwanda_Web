@@ -5,9 +5,13 @@ import { useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import { Product, Category } from '@/types';
 import Swal from 'sweetalert2';
+import { useAuth } from '@/context/AuthContext';
+import ActionMenu from '@/components/admin/ActionMenu';
 
 function AdminProductsContent() {
   const searchParams = useSearchParams();
+  const { user } = useAuth();
+  const isDataEntry = user?.role === 'data_entry';
   const urlSearch = searchParams.get('search');
   const urlStatus = searchParams.get('status');
 
@@ -19,6 +23,9 @@ function AdminProductsContent() {
   const [selectedStatus, setSelectedStatus] = useState<'all' | 'active' | 'draft'>(
     urlStatus === 'draft' || urlStatus === 'active' ? urlStatus : 'all'
   );
+
+  // Bulk selection state
+  const [selectedIds, setSelectedIds] = useState<number[]>([]);
 
   // Edit Product Modal State
   const [editProduct, setEditProduct] = useState<Product | null>(null);
@@ -276,131 +283,169 @@ function AdminProductsContent() {
     return matchesSearch && matchesCategory && matchesStatus;
   });
 
+  const toggleSelectAll = (checked: boolean) => {
+    setSelectedIds(checked ? filteredProducts.map(p => p.id) : []);
+  };
+
+  const toggleSelectOne = (id: number) => {
+    setSelectedIds(prev => (prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]));
+  };
+
+  const handleBulkDelete = async () => {
+    if (!selectedIds.length) return;
+    const confirm = await Swal.fire({
+      title: `Move ${selectedIds.length} product(s) to Trash?`,
+      text: 'You can restore deleted products from Trash later.',
+      icon: 'warning',
+      showCancelButton: true,
+      confirmButtonColor: '#dc3545',
+      confirmButtonText: 'Delete Selected',
+    });
+    if (!confirm.isConfirmed) return;
+    let deleted = 0;
+    for (const id of selectedIds) {
+      try {
+        const res = await fetch(`/api/products/${id}`, { method: 'DELETE' });
+        if (res.ok) deleted++;
+      } catch {
+        // continue remaining
+      }
+    }
+    setSelectedIds([]);
+    Swal.fire({
+      toast: true,
+      position: 'top-end',
+      icon: 'success',
+      title: `Moved ${deleted} product(s) to Trash`,
+      timer: 1600,
+      showConfirmButton: false,
+    });
+    loadData();
+  };
+
   return (
     <div>
       {/* HEADER */}
-      <div className="d-flex flex-wrap justify-content-between align-items-center mb-4 gap-3">
-        <div>
-          <h2
-            className="admin-page-title mb-1 fw-bold"
-            style={{ color: 'var(--primary)', fontFamily: 'Playfair Display, serif' }}
-          >
-            <i className="fas fa-box me-2" style={{ color: 'var(--accent)' }}></i>
-            Products Catalog
-          </h2>
-          <p className="text-muted small mb-0">
-            Manage your store items, pricing, inventory stock, and variations
-          </p>
-        </div>
-        <div className="d-flex gap-2">
-          <Link
-            href="/admin/products/add"
-            className="btn btn-primary d-flex align-items-center gap-2 px-3 py-2 fw-semibold shadow-sm"
-            style={{ background: 'var(--accent)', borderColor: 'var(--accent)', borderRadius: '8px' }}
-          >
-            <i className="fas fa-plus"></i>
-            <span>Add New Product</span>
-          </Link>
-        </div>
+      <div className="d-flex justify-content-end align-items-center mb-2 gap-2">
+        <Link href="/admin/products/add" className="btn btn-sm btn-primary">
+          <i className="fas fa-plus me-1"></i> Add Product
+        </Link>
       </div>
 
       {/* FILTER CONTROLS */}
-      <div className="dashboard-card mb-4 p-3">
+      <div className="admin-card mb-3 p-2 px-3">
         <div className="row g-2 align-items-center">
-          <div className="col-12 col-md-4">
-            <div className="input-group">
+          <div className="col-12 col-md-5">
+            <div className="input-group input-group-sm">
               <span className="input-group-text bg-transparent border-end-0 text-muted">
                 <i className="fas fa-search"></i>
               </span>
               <input
                 type="text"
                 className="form-control border-start-0"
-                placeholder="Search products by title..."
+                placeholder="Search products..."
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
               />
             </div>
-            <div className="col-12 col-md-6">
-              <label className="form-label small fw-semibold">Visibility</label>
-              <select
-                className="form-select"
-                value={editStatus}
-                onChange={event => setEditStatus(event.target.value as 'active' | 'draft')}
-              >
-                <option value="active">Published</option>
-                <option value="draft">Draft</option>
-              </select>
-            </div>
           </div>
-          <div className="col-12 col-md-3">
+          <div className="col-6 col-md-3">
             <select
-              className="form-select"
+              className="form-select form-select-sm"
               value={selectedCategory}
               onChange={(e) => setSelectedCategory(e.target.value)}
             >
               <option value="all">All Categories</option>
               {categories.map((c) => (
                 <option key={c.id} value={c.id.toString()}>
-                  {c.name}
+                  {c.parent_id ? `↳ ${c.name}` : c.name}
                 </option>
               ))}
             </select>
           </div>
-          <div className="col-12 col-md-3">
+          <div className="col-6 col-md-2">
             <select
-              className="form-select"
+              className="form-select form-select-sm"
               value={selectedStatus}
               onChange={event => setSelectedStatus(event.target.value as 'all' | 'active' | 'draft')}
               aria-label="Filter products by status"
             >
-              <option value="all">All Products</option>
-              <option value="active">Published</option>
-              <option value="draft">Drafts</option>
+              <option value="all">All Statuses</option>
+              {!isDataEntry && <option value="active">Active</option>}
+              {!isDataEntry && <option value="draft">Draft</option>}
             </select>
           </div>
-          <div className="col-12 col-md-2 text-end">
-            <div className="text-muted small pt-1">
-              Showing <strong>{filteredProducts.length}</strong> items
+          <div className="col-12 col-md-2 text-md-end">
+            <div className="text-muted small">
+              <strong>{filteredProducts.length}</strong> items
             </div>
           </div>
         </div>
       </div>
 
+      {/* BULK ACTION BAR */}
+      {selectedIds.length > 0 && !isDataEntry && (
+        <div className="bulk-action-bar d-flex align-items-center justify-content-between p-2 px-3 mb-3 rounded-3 shadow-sm">
+          <div className="d-flex align-items-center gap-2">
+            <i className="fas fa-check-square text-primary"></i>
+            <span className="fw-bold count-selected">{selectedIds.length} selected</span>
+          </div>
+          <div className="d-flex gap-2">
+            <button type="button" className="btn btn-sm btn-outline-secondary rounded-pill px-3" onClick={() => setSelectedIds([])}>
+              Clear
+            </button>
+            <button type="button" className="btn btn-sm btn-danger rounded-pill px-3" onClick={handleBulkDelete}>
+              <i className="fas fa-trash-alt me-1"></i> Delete Selected
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* PRODUCTS TABLE */}
-      <div className="dashboard-card p-0 overflow-hidden">
+      <div className="admin-card admin-table-card overflow-hidden">
         <div className="table-responsive">
-          <table className="table table-hover align-middle table-custom mb-0">
-            <thead style={{ background: 'var(--bg2)' }}>
+          <table className="table admin-table align-middle mb-0">
+            <thead>
               <tr>
-                <th style={{ width: '50px' }}>ID</th>
-                <th style={{ width: '70px' }}>Image</th>
+                {!isDataEntry && (
+                  <th style={{ width: '40px' }}>
+                    <input
+                      type="checkbox"
+                      className="form-check-input"
+                      checked={filteredProducts.length > 0 && selectedIds.length === filteredProducts.length}
+                      onChange={e => toggleSelectAll(e.target.checked)}
+                      aria-label="Select all products"
+                    />
+                  </th>
+                )}
+                <th style={{ width: '50px' }}>No</th>
+                <th style={{ width: '68px' }}>Image</th>
                 <th>Name</th>
                 <th>Category</th>
-                <th>Status</th>
-                <th>Price (RFW)</th>
+                <th>Price</th>
                 <th>Stock</th>
-                <th className="text-end" style={{ width: '160px' }}>
-                  Action
-                </th>
+                <th>Status</th>
+                <th style={{ width: '70px' }}>Action</th>
               </tr>
             </thead>
             <tbody>
               {loading ? (
                 <tr>
-                  <td colSpan={8} className="text-center py-5">
-                    <div className="spinner-border text-primary" role="status"></div>
-                    <div className="text-muted small mt-2">Loading products...</div>
+                  <td colSpan={isDataEntry ? 8 : 9} className="text-center py-5 text-muted">
+                    <div className="spinner-border spinner-border-sm text-primary me-2" role="status"></div>
+                    Loading products...
                   </td>
                 </tr>
               ) : filteredProducts.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="text-center py-5 text-muted">
-                    <i className="fas fa-box-open fa-3x mb-3 text-muted"></i>
-                    <p className="mb-0">No matching products found.</p>
+                  <td colSpan={isDataEntry ? 8 : 9} className="text-center py-5 text-muted">
+                    <i className="fas fa-search fa-2x mb-3 d-block opacity-50"></i>
+                    <div className="fw-semibold">No products found</div>
+                    <div className="small">Try adjusting your search terms or filters</div>
                   </td>
                 </tr>
               ) : (
-                filteredProducts.map((prod) => {
+                filteredProducts.map((prod, idx) => {
                   const imgSrc = prod.image
                     ? prod.image.startsWith('http') || prod.image.startsWith('/uploads')
                       ? prod.image
@@ -408,109 +453,120 @@ function AdminProductsContent() {
                     : '/uploads/default_product.jpg';
 
                   return (
-                    <tr key={prod.id}>
-                      <td className="text-muted fw-bold">#{prod.id}</td>
+                    <tr key={prod.id} className={selectedIds.includes(prod.id) ? 'table-active' : ''}>
+                      {!isDataEntry && (
+                        <td>
+                          <input
+                            type="checkbox"
+                            className="form-check-input"
+                            checked={selectedIds.includes(prod.id)}
+                            onChange={() => toggleSelectOne(prod.id)}
+                            aria-label={`Select ${prod.name}`}
+                          />
+                        </td>
+                      )}
+                      <td className="text-muted fw-bold">{idx + 1}</td>
                       <td>
-                        <img
-                          src={imgSrc}
-                          alt={prod.name}
-                          className="product-img-preview shadow-sm"
-                          style={{
-                            width: '48px',
-                            height: '48px',
-                            borderRadius: '8px',
-                            objectFit: 'cover',
-                          }}
-                          onError={(e: any) => {
-                            e.target.src = '/uploads/Logo.png';
-                          }}
-                        />
+                        <Link href={`/admin/products/${prod.id}/edit`} className="d-inline-block text-decoration-none">
+                          <img
+                            src={imgSrc}
+                            alt={prod.name}
+                            className="product-img-preview"
+                            style={{
+                              width: '46px',
+                              height: '46px',
+                              borderRadius: '8px',
+                              objectFit: 'cover',
+                              border: '1px solid var(--border)',
+                            }}
+                            onError={(e: any) => {
+                              e.target.src = '/uploads/Logo.png';
+                            }}
+                          />
+                        </Link>
                       </td>
-                      <td>
-                        <div
-                          className="fw-bold text-truncate"
-                          style={{ maxWidth: '250px', color: 'var(--primary)' }}
+                      <td className="fw-bold">
+                        <Link
+                          href={`/admin/products/${prod.id}/edit`}
+                          className="text-reset text-decoration-none d-block text-truncate"
+                          style={{ maxWidth: '250px' }}
                         >
                           {prod.name}
-                        </div>
+                        </Link>
                         {prod.discount_price && (
-                          <small className="text-danger fw-semibold">
-                            Promo: {prod.discount_price.toLocaleString()} RFW
+                          <small className="text-danger fw-semibold" style={{ fontSize: '0.72rem' }}>
+                            Promo: {prod.discount_price.toLocaleString()} RWF
                           </small>
                         )}
                       </td>
                       <td>
-                        <span className="badge bg-light text-dark border">
-                          {prod.cat_name || prod.category_name || 'General'}
+                        <span className="badge" style={{ background: 'var(--bg3)', color: 'var(--text)', border: '1px solid var(--border)' }}>
+                          {prod.cat_name || prod.category_name || 'None'}
                         </span>
                       </td>
-                      <td>
-                        <span className={`badge ${prod.status === 'draft' ? 'bg-warning text-dark' : 'bg-success'}`}>
-                          {prod.status === 'draft' ? 'Draft' : 'Published'}
-                        </span>
-                      </td>
-                      <td>
-                        <div className="fw-bold" style={{ color: 'var(--accent)' }}>
-                          {prod.price.toLocaleString()} RFW
-                        </div>
+                      <td className="text-primary fw-bold">
+                        {prod.price.toLocaleString()} RFW
                         {prod.old_price && (
-                          <small className="text-muted text-decoration-line-through">
+                          <div className="text-muted text-decoration-line-through fw-normal" style={{ fontSize: '0.7rem' }}>
                             {prod.old_price.toLocaleString()} RFW
-                          </small>
+                          </div>
                         )}
                       </td>
                       <td>
-                        {prod.stock <= 5 ? (
-                          <span className="badge bg-danger bg-opacity-25 text-danger fw-bold">
-                            Low: {prod.stock} left
-                          </span>
+                        {prod.stock > 0 ? (
+                          <span className="status-badge delivered">{prod.stock} in stock</span>
                         ) : (
-                          <span className="badge bg-success bg-opacity-25 text-success">
-                            {prod.stock} in stock
+                          <span className="status-badge cancelled">
+                            <i className="fas fa-times-circle me-1"></i> Out of Stock (0)
                           </span>
                         )}
                       </td>
-                      <td className="text-end">
-                        <div className="btn-group btn-group-sm">
-                          {/* Manage Colors Button (matching PHP product_colors.php) */}
-                          <button
-                            type="button"
-                            onClick={() => openColorsModal(prod)}
-                            className="btn btn-warning text-white shadow-sm"
-                            title="Manage Colors"
-                          >
-                            <i className="fas fa-palette"></i>
-                          </button>
-
-                          {/* Full Edit Product Page */}
+                      <td>
+                        <span className={`status-badge ${prod.status === 'draft' ? 'pending' : 'delivered'}`}>
+                          {prod.status === 'draft' ? 'Draft' : 'Active'}
+                        </span>
+                      </td>
+                      <td>
+                        {isDataEntry ? (
                           <Link
                             href={`/admin/products/${prod.id}/edit`}
-                            className="btn btn-primary shadow-sm"
-                            title="Full Edit (SEO, Brand, SKU, Categories)"
+                            className="btn btn-sm btn-outline-primary"
+                            title="Edit Product"
                           >
-                            <i className="fas fa-sliders-h"></i>
+                            <i className="fas fa-edit me-1"></i> Edit
                           </Link>
-
-                          {/* Quick Edit Product Modal Button */}
-                          <button
-                            type="button"
-                            onClick={() => openEditModal(prod)}
-                            className="btn btn-info text-white shadow-sm"
-                            title="Quick Edit Product"
-                          >
-                            <i className="fas fa-edit"></i>
-                          </button>
-
-                          {/* Delete Product */}
-                          <button
-                            type="button"
-                            onClick={() => handleDelete(prod.id, prod.name)}
-                            className="btn btn-danger shadow-sm"
-                            title="Delete this product"
-                          >
-                            <i className="fas fa-trash"></i>
-                          </button>
-                        </div>
+                        ) : (
+                          <ActionMenu
+                            items={[
+                              {
+                                label: 'Edit Product',
+                                icon: 'fas fa-edit',
+                                iconClass: 'text-primary',
+                                href: `/admin/products/${prod.id}/edit`,
+                              },
+                              {
+                                label: 'Quick Edit',
+                                icon: 'fas fa-sliders-h',
+                                iconClass: 'text-info',
+                                onClick: () => openEditModal(prod),
+                              },
+                              {
+                                label: 'Manage Colors',
+                                icon: 'fas fa-palette',
+                                iconClass: 'text-warning',
+                                onClick: () => openColorsModal(prod),
+                              },
+                              {
+                                label: 'Delete Product',
+                                icon: 'fas fa-trash',
+                                iconClass: 'text-danger',
+                                className: 'text-danger',
+                                dividerBefore: true,
+                                onClick: () => handleDelete(prod.id, prod.name),
+                              },
+                            ]}
+                          />
+                        )}
                       </td>
                     </tr>
                   );
@@ -560,7 +616,7 @@ function AdminProductsContent() {
                     </div>
 
                     <div className="col-12 col-md-3">
-                      <label className="form-label small fw-semibold">Price (RFW)</label>
+                      <label className="form-label small fw-semibold">Price (RWF)</label>
                       <input
                         type="number"
                         step="0.01"
@@ -701,7 +757,7 @@ function AdminProductsContent() {
                               value={newColorPrice}
                               onChange={(e) => setNewColorPrice(e.target.value)}
                             />
-                            <span className="input-group-text small">RFW</span>
+                            <span className="input-group-text small">RWF</span>
                           </div>
                         </div>
 

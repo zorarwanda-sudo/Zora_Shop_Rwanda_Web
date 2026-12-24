@@ -69,21 +69,25 @@ router.get('/', async (req: Request, res: Response) => {
       if (!user) {
         return res.status(401).json({ status: 'error', message: 'Sign in to view unpublished products.' });
       }
-      if (!['admin', 'store_manager'].includes(user.role)) {
+      if (!['admin', 'store_manager', 'data_entry'].includes(user.role)) {
         return res.status(403).json({ status: 'error', message: 'You are not allowed to view unpublished products.' });
       }
     }
 
     const categoryId = req.query.categoryId ? Number(req.query.categoryId) : undefined;
+    const categoryIds = typeof req.query.categoryIds === 'string'
+      ? req.query.categoryIds.split(',').map(Number).filter(Number.isInteger)
+      : undefined;
     const search = (req.query.search as string) || undefined;
     const isFeatured = req.query.isFeatured !== undefined ? req.query.isFeatured === 'true' : undefined;
     const isNew = req.query.isNew !== undefined ? req.query.isNew === 'true' : undefined;
     const limit = req.query.limit ? Number(req.query.limit) : undefined;
     const offset = req.query.offset ? Number(req.query.offset) : undefined;
     const sort = (req.query.sort as string) || undefined;
+    const availableOnly = req.query.availableOnly === 'true';
 
     const status = requestedStatus === 'all' || requestedStatus === 'draft' ? requestedStatus : 'active';
-    const result = await getProducts({ categoryId, search, isFeatured, isNew, limit, offset, sort, status });
+    const result = await getProducts({ categoryId, categoryIds, search, isFeatured, isNew, limit, offset, sort, status, availableOnly });
 
     res.setHeader('Cache-Control', 'public, s-maxage=30, stale-while-revalidate=120');
     return res.json({ status: 'success', ...result });

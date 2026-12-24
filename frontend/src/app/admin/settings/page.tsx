@@ -3,10 +3,17 @@
 import React, { useEffect, useState } from 'react';
 import Swal from 'sweetalert2';
 
+const trustBadgeDefaults = [
+  { id: 1, title: 'Fast Delivery', titleRw: 'Kugezwaho Vuba', subtitle: '40min – 1h (Kigali)', subtitleRw: 'Iminota 40 – 1h (Kigali)', icon: 'fas fa-truck' },
+  { id: 2, title: 'Quality Guaranteed', titleRw: 'Ibicuruzwa Byizewe', subtitle: '100% authentic', subtitleRw: '100% Umwimerere', icon: 'fas fa-shield-alt' },
+  { id: 3, title: '7-Day Return', titleRw: 'Guhindura mu Minsi 7', subtitle: 'Hassle free policy', subtitleRw: 'Bikorewe ku buntu', icon: 'fas fa-undo' },
+  { id: 4, title: 'MoMo & Cash', titleRw: 'Kwishyura kuri MoMo & Cash', subtitle: 'Pay on delivery', subtitleRw: 'Wishyura ubonye ibyo watumije', icon: 'fas fa-credit-card' },
+];
+
 export default function AdminSettingsPage() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
-  const [activeTab, setActiveTab] = useState<'general' | 'orders' | 'promo' | 'appearance' | 'socials'>('general');
+  const [activeTab, setActiveTab] = useState<'general' | 'orders' | 'promo' | 'appearance' | 'socials' | 'trust'>('general');
 
   const [form, setForm] = useState<Record<string, any>>({
     store_name: 'ZORA Online Shopping',
@@ -38,6 +45,26 @@ export default function AdminSettingsPage() {
     social_tiktok: '',
     social_facebook: '',
     social_twitter: '',
+    trust_badge_1_title: trustBadgeDefaults[0].title,
+    trust_badge_1_title_rw: trustBadgeDefaults[0].titleRw,
+    trust_badge_1_subtitle: trustBadgeDefaults[0].subtitle,
+    trust_badge_1_subtitle_rw: trustBadgeDefaults[0].subtitleRw,
+    trust_badge_1_icon: trustBadgeDefaults[0].icon,
+    trust_badge_2_title: trustBadgeDefaults[1].title,
+    trust_badge_2_title_rw: trustBadgeDefaults[1].titleRw,
+    trust_badge_2_subtitle: trustBadgeDefaults[1].subtitle,
+    trust_badge_2_subtitle_rw: trustBadgeDefaults[1].subtitleRw,
+    trust_badge_2_icon: trustBadgeDefaults[1].icon,
+    trust_badge_3_title: trustBadgeDefaults[2].title,
+    trust_badge_3_title_rw: trustBadgeDefaults[2].titleRw,
+    trust_badge_3_subtitle: trustBadgeDefaults[2].subtitle,
+    trust_badge_3_subtitle_rw: trustBadgeDefaults[2].subtitleRw,
+    trust_badge_3_icon: trustBadgeDefaults[2].icon,
+    trust_badge_4_title: trustBadgeDefaults[3].title,
+    trust_badge_4_title_rw: trustBadgeDefaults[3].titleRw,
+    trust_badge_4_subtitle: trustBadgeDefaults[3].subtitle,
+    trust_badge_4_subtitle_rw: trustBadgeDefaults[3].subtitleRw,
+    trust_badge_4_icon: trustBadgeDefaults[3].icon,
   });
 
   useEffect(() => {
@@ -87,23 +114,21 @@ export default function AdminSettingsPage() {
   };
 
   return (
-    <div style={{ maxWidth: '940px' }}>
-      <div className="mb-4">
-        <h2 className="admin-page-title mb-1 fw-bold" style={{ color: 'var(--primary)', fontFamily: 'Playfair Display, serif' }}>
-          Store Settings, Promo Bar &amp; Appearance
-        </h2>
-        <p className="text-muted small mb-0">
-          Synced with `legacy-php-new` settings: store status, promo bar, holiday themes, socials, and delivery rules.
-        </p>
+    <div>
+      <div className="d-flex justify-content-end align-items-center mb-2">
+        <a href="/" target="_blank" rel="noopener noreferrer" className="btn btn-sm btn-outline-primary rounded-pill px-3 text-decoration-none">
+          <i className="fas fa-external-link-alt me-1"></i> View Live Store
+        </a>
       </div>
 
-      <ul className="nav nav-pills mb-3 gap-1 flex-wrap">
+      <ul className="nav nav-pills mb-3 gap-2 flex-wrap">
         {[
           { key: 'general', label: 'General & Contact', icon: 'fa-store' },
           { key: 'orders', label: 'Order Rules', icon: 'fa-truck' },
           { key: 'promo', label: 'Promo Bar', icon: 'fa-bullhorn' },
           { key: 'appearance', label: 'Holiday & Font', icon: 'fa-paint-brush' },
           { key: 'socials', label: 'Social Links', icon: 'fa-share-alt' },
+          { key: 'trust', label: 'Trust Badges', icon: 'fa-shield-alt' },
         ].map(tab => (
           <li key={tab.key} className="nav-item">
             <button
@@ -117,7 +142,7 @@ export default function AdminSettingsPage() {
         ))}
       </ul>
 
-      <div className="dashboard-card p-4">
+      <div className="admin-card p-3 p-md-4">
         {loading ? (
           <div className="text-center py-5">
             <div className="spinner-border text-primary" role="status"></div>
@@ -292,6 +317,63 @@ export default function AdminSettingsPage() {
                   <input className="form-control" value={form.social_twitter || ''} onChange={e => update('social_twitter', e.target.value)} />
                 </div>
               </div>
+            )}
+
+            {activeTab === 'trust' && (
+              <>
+                <div className="mb-3">
+                  <h3 className="h6 fw-bold mb-1">Product Detail Trust &amp; Delivery Badges</h3>
+                  <p className="text-muted small mb-0">These four badges appear beneath the product purchase buttons. Add English and Kinyarwanda titles and subtitles; the Font Awesome icon is shared between languages.</p>
+                </div>
+                <div className="row g-3">
+                  {trustBadgeDefaults.map(badge => {
+                    const titleKey = `trust_badge_${badge.id}_title`;
+                    const titleRwKey = `${titleKey}_rw`;
+                    const subtitleKey = `trust_badge_${badge.id}_subtitle`;
+                    const subtitleRwKey = `${subtitleKey}_rw`;
+                    const iconKey = `trust_badge_${badge.id}_icon`;
+                    return (
+                      <div className="col-12 col-lg-6" key={badge.id}>
+                        <div className="admin-card p-3 h-100">
+                          <div className="d-flex align-items-center gap-3 mb-3">
+                            <div className="perk-icon-wrap">
+                              <i className={form[iconKey] || badge.icon} aria-hidden="true"></i>
+                            </div>
+                            <div>
+                              <div className="fw-bold">{form[titleKey] || badge.title}</div>
+                              <div className="small text-muted">{form[subtitleKey] || badge.subtitle}</div>
+                              <div className="small text-primary mt-1">{form[titleRwKey] || badge.titleRw} · {form[subtitleRwKey] || badge.subtitleRw}</div>
+                            </div>
+                            <span className="badge bg-light text-muted border ms-auto">Badge #{badge.id}</span>
+                          </div>
+                          <div className="row g-2">
+                            <div className="col-sm-6">
+                              <label className="form-label small fw-semibold" htmlFor={`${titleKey}-en`}>Title (English)</label>
+                              <input id={`${titleKey}-en`} className="form-control" value={form[titleKey] ?? badge.title} onChange={e => update(titleKey, e.target.value)} />
+                            </div>
+                            <div className="col-sm-6">
+                              <label className="form-label small fw-semibold" htmlFor={`${titleKey}-rw`}>Title (Kinyarwanda)</label>
+                              <input id={`${titleKey}-rw`} className="form-control" value={form[titleRwKey] ?? badge.titleRw} onChange={e => update(titleRwKey, e.target.value)} />
+                            </div>
+                            <div className="col-sm-6">
+                              <label className="form-label small fw-semibold" htmlFor={`${subtitleKey}-en`}>Subtitle (English)</label>
+                              <input id={`${subtitleKey}-en`} className="form-control" value={form[subtitleKey] ?? badge.subtitle} onChange={e => update(subtitleKey, e.target.value)} />
+                            </div>
+                            <div className="col-sm-6">
+                              <label className="form-label small fw-semibold" htmlFor={`${subtitleKey}-rw`}>Subtitle (Kinyarwanda)</label>
+                              <input id={`${subtitleKey}-rw`} className="form-control" value={form[subtitleRwKey] ?? badge.subtitleRw} onChange={e => update(subtitleRwKey, e.target.value)} />
+                            </div>
+                            <div className="col-12">
+                              <label className="form-label small fw-semibold" htmlFor={`${iconKey}-input`}>Font Awesome Icon Class</label>
+                              <input id={`${iconKey}-input`} className="form-control font-monospace" value={form[iconKey] ?? badge.icon} onChange={e => update(iconKey, e.target.value)} />
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </>
             )}
 
             <div className="mt-4 pt-3 border-top d-flex justify-content-end">

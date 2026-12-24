@@ -1,4 +1,5 @@
 import type { MetadataRoute } from 'next';
+import { productUrl } from '@/lib/productUrl';
 
 const BASE_URL = process.env.NEXT_PUBLIC_SITE_URL || 'https://zorashoprw.com';
 const BACKEND_URL = process.env.BACKEND_URL || 'http://localhost:5000';
@@ -29,7 +30,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       const data = await res.json();
       const products = Array.isArray(data.products) ? data.products : [];
       productRoutes = products.map((p: any) => ({
-        url: `${BASE_URL}/product/${p.id}`,
+        url: `${BASE_URL}${productUrl(p.id)}`,
         lastModified: p.created_at ? new Date(p.created_at) : new Date(),
         changeFrequency: 'daily' as const,
         priority: 0.8,

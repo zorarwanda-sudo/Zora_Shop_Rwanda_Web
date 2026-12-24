@@ -10,7 +10,27 @@ router.get('/', async (req: Request, res: Response) => {
     const subtotal = req.query.subtotal ? Number(req.query.subtotal) : 0;
 
     if (code) {
-      const result = await validateCoupon(code, subtotal);
+      let productSubtotals: Record<number, number> = {};
+      if (typeof req.query.product_subtotals === 'string') {
+        let parsed: unknown;
+        try {
+          parsed = JSON.parse(req.query.product_subtotals);
+        } catch {
+          return res.status(400).json({ status: 'error', message: 'Invalid product subtotals.' });
+        }
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+          return res.status(400).json({ status: 'error', message: 'Invalid product subtotals.' });
+        }
+        for (const [id, amount] of Object.entries(parsed)) {
+          const productId = Number(id);
+          const productSubtotal = Number(amount);
+          if (!Number.isSafeInteger(productId) || productId <= 0 || !Number.isFinite(productSubtotal) || productSubtotal < 0) {
+            return res.status(400).json({ status: 'error', message: 'Invalid product subtotals.' });
+          }
+          productSubtotals[productId] = productSubtotal;
+        }
+      }
+      const result = await validateCoupon(code, subtotal, productSubtotals);
       return res.json(result);
     }
 

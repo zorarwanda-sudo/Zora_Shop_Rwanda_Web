@@ -60,7 +60,7 @@ export function WishlistProvider({ children }: { children: React.ReactNode }) {
         }
 
         const serverIds = new Set<number>(data.productIds);
-        for (const productId of guestWishlist) {
+        for (const productId of [...guestWishlist].reverse()) {
           if (serverIds.has(productId)) continue;
           const syncResponse = await fetch('/api/wishlist', {
             method: 'POST',
@@ -127,7 +127,7 @@ export function WishlistProvider({ children }: { children: React.ReactNode }) {
           throw new Error(data.message || 'Unable to update your wishlist.');
         }
         setWishlist(current => nextState
-          ? (current.includes(productId) ? current : [...current, productId])
+          ? [productId, ...current.filter(id => id !== productId)]
           : current.filter(id => id !== productId));
         return nextState;
       } catch (error) {
@@ -137,7 +137,7 @@ export function WishlistProvider({ children }: { children: React.ReactNode }) {
     }
 
     setWishlist(current => nextState
-      ? (current.includes(productId) ? current : [...current, productId])
+      ? [productId, ...current.filter(id => id !== productId)]
       : current.filter(id => id !== productId));
     return nextState;
   };

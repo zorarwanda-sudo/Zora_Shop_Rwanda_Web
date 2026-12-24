@@ -156,22 +156,14 @@ export default function AdminEditProductPage() {
   }
 
   return (
-    <div style={{ maxWidth: '1040px' }}>
-      <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-4">
-        <div>
-          <h2 className="admin-page-title m-0 fw-bold" style={{ color: 'var(--primary)', fontFamily: "'Playfair Display', serif" }}>
-            Edit Product #{productId}
-          </h2>
-          <small className="text-muted">Update catalog details, SEO metadata, pricing, and categories.</small>
-        </div>
-        <div className="d-flex gap-2">
-          <Link href={`/admin/products/colors?productId=${productId}`} className="btn btn-outline-primary btn-sm">
-            <i className="fas fa-palette me-1"></i> Colors &amp; Images
-          </Link>
-          <Link href="/admin/products" className="btn btn-light btn-sm">
-            &larr; Back
-          </Link>
-        </div>
+    <div>
+      <div className="d-flex flex-wrap justify-content-end align-items-center gap-2 mb-2">
+        <Link href={`/admin/products/colors?productId=${productId}`} className="btn btn-sm btn-outline-primary">
+          <i className="fas fa-palette me-1"></i> Colors &amp; Images
+        </Link>
+        <Link href="/admin/products" className="btn btn-sm btn-secondary">
+          <i className="fas fa-arrow-left me-1"></i> Back to Products
+        </Link>
       </div>
 
       {duplicateMatches.length > 0 && (
@@ -183,7 +175,7 @@ export default function AdminEditProductPage() {
 
       <form onSubmit={handleSave} className="row g-4">
         <div className="col-lg-8">
-          <div className="dashboard-card p-4 mb-4">
+          <div className="admin-card p-4 mb-3">
             <h5 className="fw-bold mb-3">Basic Information</h5>
             <div className="row g-3">
               <div className="col-12">
@@ -223,7 +215,7 @@ export default function AdminEditProductPage() {
             </div>
           </div>
 
-          <div className="dashboard-card p-4">
+          <div className="admin-card p-4">
             <h5 className="fw-bold mb-2">Google SEO Preview</h5>
             <div className="p-3 rounded border bg-white">
               <div style={{ color: '#202124', fontSize: '0.78rem' }}>zorashoprw.com &rsaquo; product &rsaquo; {productId}</div>
@@ -238,7 +230,7 @@ export default function AdminEditProductPage() {
         </div>
 
         <div className="col-lg-4">
-          <div className="dashboard-card p-4 mb-4">
+          <div className="admin-card p-4 mb-3">
             <h5 className="fw-bold mb-3">Pricing &amp; Inventory</h5>
             <div className="mb-3">
               <label className="form-label small fw-semibold">Price (RWF) *</label>
@@ -273,7 +265,7 @@ export default function AdminEditProductPage() {
             </div>
           </div>
 
-          <div className="dashboard-card p-4 mb-4">
+          <div className="admin-card p-4 mb-3">
             <h5 className="fw-bold mb-3">Primary Image</h5>
             {form.image && (
               <img
@@ -291,7 +283,7 @@ export default function AdminEditProductPage() {
             />
           </div>
 
-          <div className="dashboard-card p-4 mb-4">
+          <div className="admin-card p-4 mb-3">
             <h5 className="fw-bold mb-2">Categories</h5>
             <div style={{ maxHeight: '200px', overflowY: 'auto' }}>
               {categories.map(c => (

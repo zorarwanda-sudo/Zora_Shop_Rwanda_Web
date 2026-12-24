@@ -9,6 +9,7 @@ import { useLanguage } from '@/context/LanguageContext';
 import { useTheme } from '@/context/ThemeContext';
 import { useAuth } from '@/context/AuthContext';
 import { AuthModal } from '@/components/auth/AuthModal';
+import { productUrl } from '@/lib/productUrl';
 
 interface UserNotification {
   id: number;
@@ -33,7 +34,7 @@ export function Header() {
   const pathname = usePathname();
   const { itemCount } = useCart();
   const { wishlistCount } = useWishlist();
-  const { lang, setLanguage } = useLanguage();
+  const { lang, setLanguage, t } = useLanguage();
   const { theme, toggleTheme } = useTheme();
   const { user, isAuthenticated, isAdmin, isStoreManager, isRider, logout } = useAuth();
 
@@ -43,6 +44,7 @@ export function Header() {
   const [storeSettings, setStoreSettings] = useState<Record<string, any> | null>(null);
   const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
   const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [authModalTab, setAuthModalTab] = useState<'login' | 'register' | 'forgot'>('login');
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [notifications, setNotifications] = useState<UserNotification[]>([]);
@@ -84,6 +86,19 @@ export function Header() {
   useEffect(() => {
     setUserMenuOpen(false);
     setNotificationsOpen(false);
+  }, [pathname]);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('auth') !== '1') return;
+
+    const tabParam = params.get('tab');
+    setAuthModalTab(tabParam === 'register' ? 'register' : tabParam === 'forgot' ? 'forgot' : 'login');
+    setAuthModalOpen(true);
+    params.delete('auth');
+    params.delete('tab');
+    const query = params.toString();
+    window.history.replaceState(null, '', `${pathname}${query ? `?${query}` : ''}${window.location.hash}`);
   }, [pathname]);
 
   useEffect(() => {
@@ -149,7 +164,7 @@ export function Header() {
   const notificationHref = (link: string | null) => {
     if (!link || link === '#') return '/user';
     const productMatch = link.match(/product\.php\?id=(\d+)/i);
-    if (productMatch) return `/product/${productMatch[1]}`;
+    if (productMatch) return productUrl(productMatch[1]);
     return link.startsWith('/') ? link : '/user';
   };
 
@@ -205,16 +220,16 @@ export function Header() {
               {/* Desktop Nav Links */}
               <div className="d-none d-md-flex align-items-center gap-1">
                 <Link href="/" className={`nav-link-custom ${pathname === '/' ? 'active' : ''}`}>
-                  Home
+                  {t('home')}
                 </Link>
                 <Link href="/shop" className={`nav-link-custom ${pathname.startsWith('/shop') ? 'active' : ''}`}>
-                  Products
+                  {t('products')}
                 </Link>
                 <Link href="/about" className={`nav-link-custom ${pathname === '/about' ? 'active' : ''}`}>
-                  About
+                  {t('about')}
                 </Link>
                 <Link href="/contact" className={`nav-link-custom ${pathname === '/contact' ? 'active' : ''}`}>
-                  Contact
+                  {t('contact')}
                 </Link>
               </div>
 
@@ -224,19 +239,19 @@ export function Header() {
                 <form
                   ref={searchBoxRef}
                   onSubmit={handleSearch}
-                  className="m-0 p-0 d-none d-md-block position-relative nav-search-box"
+                  className="m-0 d-none d-xl-flex position-relative nav-search-box"
                 >
                   <input
-                    type="text"
+                    type="search"
                     name="search"
                     className="search-bar"
-                    placeholder="Search products..."
+                    placeholder={t('search_placeholder')}
                     value={searchQuery}
                     onFocus={() => suggestions.length > 0 && setShowSuggestions(true)}
                     onChange={e => setSearchQuery(e.target.value)}
                     autoComplete="off"
                   />
-                  <button type="submit" className="nav-search-submit" aria-label="Search">
+                  <button type="submit" className="nav-search-submit" aria-label={t('search')}>
                     <i className="fas fa-search"></i>
                   </button>
                   {showSuggestions && suggestions.length > 0 && (
@@ -244,7 +259,7 @@ export function Header() {
                       {suggestions.map(item => (
                         <Link
                           key={item.id}
-                          href={`/product/${item.id}`}
+                          href={productUrl(item.id)}
                           className="zora-suggestion-item"
                           onClick={() => {
                             setShowSuggestions(false);
@@ -276,11 +291,11 @@ export function Header() {
 
                 {/* Mobile Search Toggle */}
                 <button
-                  className="btn btn-sm d-md-none"
+                  className="btn btn-sm d-xl-none"
                   type="button"
                   onClick={() => setMobileSearchOpen(!mobileSearchOpen)}
                   style={{ color: 'var(--text)', padding: '0 4px', boxShadow: 'none' }}
-                  title="Search"
+                  title={t('search')}
                 >
                   <i className="fas fa-search"></i>
                 </button>
@@ -355,7 +370,7 @@ export function Header() {
                   href="https://www.tiktok.com/@zora_shoprwanda?_r=1&_t=ZS-96MWD6meeLV"
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="social-btn tiktok text-decoration-none mx-1 d-none d-md-inline-flex align-items-center justify-content-center"
+                  className="social-btn tiktok text-decoration-none mx-1 d-none d-xl-inline-flex align-items-center justify-content-center"
                   style={{ width: '32px', height: '32px' }}
                 >
                   <i className="fab fa-tiktok"></i>
@@ -364,7 +379,7 @@ export function Header() {
                   href="https://www.instagram.com/zora_shop_rwanda?igsh=amphbDMwNW1vNmdw"
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="social-btn instagram text-decoration-none mx-1 d-none d-md-inline-flex align-items-center justify-content-center"
+                  className="social-btn instagram text-decoration-none mx-1 d-none d-xl-inline-flex align-items-center justify-content-center"
                   style={{ width: '32px', height: '32px' }}
                 >
                   <i className="fab fa-instagram"></i>
@@ -398,11 +413,11 @@ export function Header() {
                   {notificationsOpen && (
                     <div className="header-popover-menu notifications-menu shadow">
                       <div className="d-flex align-items-center justify-content-between px-3 py-2 border-bottom">
-                        <strong>Notifications</strong>
+                        <strong>{t('notifications')}</strong>
                         <button type="button" className="btn-close" aria-label="Close notifications" onClick={() => setNotificationsOpen(false)} />
                       </div>
                       {notificationsLoading ? (
-                        <p className="small text-muted px-3 py-3 mb-0">Loading notifications...</p>
+                        <p className="small text-muted px-3 py-3 mb-0">{t('loading_notifications')}</p>
                       ) : notificationsError ? (
                         <p className="small text-danger px-3 py-3 mb-0" role="alert">{notificationsError}</p>
                       ) : notifications.length ? (
@@ -424,7 +439,7 @@ export function Header() {
                           ))}
                         </ul>
                       ) : (
-                        <p className="small text-muted px-3 py-3 mb-0">You have no notifications.</p>
+                        <p className="small text-muted px-3 py-3 mb-0">{t('no_notifications')}</p>
                       )}
                     </div>
                   )}
@@ -473,7 +488,7 @@ export function Header() {
                     <ul className={`dropdown-menu dropdown-menu-end shadow border-0 ${userMenuOpen ? 'show' : ''}`} aria-labelledby="userMenuDropdown" style={{ background: 'var(--card)' }}>
                       <li>
                         <div className="dropdown-item-text small text-muted">
-                          Signed in as <strong>{user.email}</strong>
+                          {t('signed_in_as')} <strong>{user.email}</strong>
                           <div className="badge bg-primary text-capitalize mt-1">{user.role}</div>
                         </div>
                       </li>
@@ -481,20 +496,20 @@ export function Header() {
                       {isAdmin || isStoreManager ? (
                         <li>
                           <Link href="/admin" className="dropdown-item py-2 fw-bold text-primary">
-                            <i className="fas fa-tachometer-alt me-2"></i> Admin Dashboard
+                            <i className="fas fa-tachometer-alt me-2"></i> {t('admin_dashboard')}
                           </Link>
                         </li>
                       ) : null}
                       {isRider ? (
                         <li>
                           <Link href="/rider" className="dropdown-item py-2 fw-bold text-info">
-                            <i className="fas fa-motorcycle me-2"></i> Rider Panel
+                            <i className="fas fa-motorcycle me-2"></i> {t('rider_panel')}
                           </Link>
                         </li>
                       ) : null}
                       <li>
                         <Link href="/user" className="dropdown-item py-2">
-                          <i className="fas fa-box me-2"></i> My Orders
+                          <i className="fas fa-box me-2"></i> {t('my_orders')}
                         </Link>
                       </li>
                       <li>
@@ -505,7 +520,7 @@ export function Header() {
                       <li><hr className="dropdown-divider" /></li>
                       <li>
                         <button onClick={() => { setUserMenuOpen(false); void logout(); }} className="dropdown-item py-2 text-danger">
-                          <i className="fas fa-sign-out-alt me-2"></i> Logout
+                          <i className="fas fa-sign-out-alt me-2"></i> {t('logout')}
                         </button>
                       </li>
                     </ul>
@@ -529,7 +544,7 @@ export function Header() {
                       zIndex: 1060
                     }}
                   >
-                    Sign In
+                    {t('sign_in')}
                   </button>
                 )}
               </div>
@@ -537,14 +552,14 @@ export function Header() {
 
             {/* Mobile Search Box (Collapsible) */}
             {mobileSearchOpen && (
-              <div className="d-md-none" id="mobileSearchBox">
+              <div className="d-xl-none" id="mobileSearchBox">
                 <div className="container py-2 pb-3">
                   <form onSubmit={handleSearch} className="m-0 p-0 d-flex gap-2">
                     <input
                       type="text"
                       name="search"
                       className="form-control form-control-sm border-0 shadow-sm"
-                      placeholder="Search products..."
+                      placeholder={t('search_placeholder')}
                       style={{ borderRadius: '8px' }}
                       value={searchQuery}
                       onChange={e => setSearchQuery(e.target.value)}
@@ -562,7 +577,7 @@ export function Header() {
       </header>
 
       {/* Authentication Modal */}
-      <AuthModal isOpen={authModalOpen} onClose={() => setAuthModalOpen(false)} />
+      <AuthModal isOpen={authModalOpen} initialTab={authModalTab} onClose={() => setAuthModalOpen(false)} />
     </>
   );
 }

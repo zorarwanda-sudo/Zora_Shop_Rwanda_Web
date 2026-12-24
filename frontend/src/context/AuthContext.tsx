@@ -10,6 +10,9 @@ interface AuthContextType {
   loginWithServer: (email: string, password: string) => Promise<{ success: boolean; error?: string; user?: User }>;
   registerWithServer: (firstName: string, lastName: string, email: string, password: string) => Promise<{ success: boolean; error?: string; user?: User }>;
   updateProfile: (firstName: string, lastName: string, phone: string) => Promise<{ success: boolean; error?: string }>;
+  uploadProfilePicture: (file: File) => Promise<{ success: boolean; error?: string }>;
+  changePassword: (newPassword: string) => Promise<{ success: boolean; error?: string }>;
+  deleteAccount: (confirmPassword: string) => Promise<{ success: boolean; error?: string }>;
   logout: () => Promise<void>;
   isAdmin: boolean;
   isStoreManager: boolean;
@@ -110,6 +113,60 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
+  const uploadProfilePicture = async (file: File) => {
+    try {
+      const body = new FormData();
+      body.append('profile_picture', file);
+      const response = await fetch('/api/upload/profile-picture', { method: 'POST', body });
+      const data = await response.json();
+      if (!response.ok || data.status !== 'success' || !data.user) {
+        return { success: false, error: data.message || 'Unable to update your profile picture.' };
+      }
+      setUser(data.user as User);
+      return { success: true };
+    } catch (error) {
+      console.error('Profile picture update failed:', error);
+      return { success: false, error: error instanceof Error ? error.message : 'Unable to update your profile picture.' };
+    }
+  };
+
+  const changePassword = async (newPassword: string) => {
+    try {
+      const response = await fetch('/api/auth/change-password', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ new_password: newPassword }),
+      });
+      const data = await response.json();
+      if (!response.ok || data.status !== 'success') {
+        return { success: false, error: data.message || 'Unable to update your password.' };
+      }
+      return { success: true };
+    } catch (error) {
+      console.error('Password update failed:', error);
+      return { success: false, error: error instanceof Error ? error.message : 'Unable to update your password.' };
+    }
+  };
+
+  const deleteAccount = async (confirmPassword: string) => {
+    try {
+      const response = await fetch('/api/auth/account', {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ confirm_password: confirmPassword }),
+      });
+      const data = await response.json();
+      if (!response.ok || data.status !== 'success') {
+        return { success: false, error: data.message || 'Unable to delete your account.' };
+      }
+      setUser(null);
+      return { success: true };
+    } catch (error) {
+      console.error('Account deletion failed:', error);
+      return { success: false, error: error instanceof Error ? error.message : 'Unable to delete your account.' };
+    }
+  };
+
   const logout = async () => {
     try {
       const response = await fetch('/api/auth/session', { method: 'DELETE' });
@@ -129,6 +186,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         loginWithServer,
         registerWithServer,
         updateProfile,
+        uploadProfilePicture,
+        changePassword,
+        deleteAccount,
         logout,
         isAdmin: user?.role === 'admin',
         isStoreManager: user?.role === 'store_manager' || user?.role === 'admin',

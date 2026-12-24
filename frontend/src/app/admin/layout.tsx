@@ -1,95 +1,172 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useAuth } from '@/context/AuthContext';
 import { useTheme } from '@/context/ThemeContext';
-import { useLanguage } from '@/context/LanguageContext';
 import Swal from 'sweetalert2';
+
+interface NavEntry {
+  section?: string;
+  name?: string;
+  path?: string;
+  icon?: string;
+  badge?: number;
+  badgeClass?: string;
+  adminOnly?: boolean;
+  hideForDataEntry?: boolean;
+}
+
+const PAGE_META: Array<{ match: (p: string) => boolean; title: string; icon: string }> = [
+  { match: p => p === '/admin', title: 'Dashboard Overview', icon: 'fas fa-tachometer-alt' },
+  { match: p => p === '/admin/products', title: 'Manage Products', icon: 'fas fa-box' },
+  { match: p => p === '/admin/products/add', title: 'Add New Product', icon: 'fas fa-plus-circle' },
+  { match: p => /^\/admin\/products\/\d+\/edit/.test(p), title: 'Edit Product', icon: 'fas fa-edit' },
+  { match: p => p.startsWith('/admin/products/colors'), title: 'Product Variations', icon: 'fas fa-palette' },
+  { match: p => p.startsWith('/admin/categories'), title: 'Categories', icon: 'fas fa-tags' },
+  { match: p => p.startsWith('/admin/orders'), title: 'Orders Management', icon: 'fas fa-shopping-cart' },
+  { match: p => p.startsWith('/admin/trash'), title: 'Trash & Deleted Sections', icon: 'fas fa-trash-alt' },
+  { match: p => p.startsWith('/admin/customers'), title: 'Customer Management', icon: 'fas fa-users' },
+  { match: p => p.startsWith('/admin/riders'), title: 'Delivery Riders Fleet', icon: 'fas fa-motorcycle' },
+  { match: p => p.startsWith('/admin/inventory'), title: 'Inventory Management', icon: 'fas fa-warehouse' },
+  { match: p => p.startsWith('/admin/settings'), title: 'Security & Settings', icon: 'fas fa-cog' },
+  { match: p => p.startsWith('/admin/delivery-methods'), title: 'Delivery Methods', icon: 'fas fa-truck' },
+  { match: p => p.startsWith('/admin/payments'), title: 'Payments Overview', icon: 'fas fa-credit-card' },
+  { match: p => p.startsWith('/admin/shipping'), title: 'Shipping Configuration', icon: 'fas fa-shipping-fast' },
+  { match: p => p.startsWith('/admin/discounts'), title: 'Discounts & Coupons', icon: 'fas fa-ticket-alt' },
+  { match: p => p.startsWith('/admin/support'), title: 'Support Tickets', icon: 'fas fa-headset' },
+  { match: p => p.startsWith('/admin/content'), title: 'Website Content', icon: 'fas fa-file-alt' },
+  { match: p => p.startsWith('/admin/roles'), title: 'Roles & Permissions', icon: 'fas fa-user-shield' },
+  { match: p => p.startsWith('/admin/reports'), title: 'Reports & Analytics', icon: 'fas fa-chart-line' },
+  { match: p => p.startsWith('/admin/activity-log'), title: 'Activity Log & Site Evaluation', icon: 'fas fa-history' },
+  { match: p => p.startsWith('/admin/notifications'), title: 'Notifications', icon: 'fas fa-bell' },
+];
 
 export default function AdminLayout({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
   const { user, role, loading: authLoading, logout } = useAuth();
   const { theme, toggleTheme } = useTheme();
-  const { lang, toggleLanguage } = useLanguage();
 
   const [collapsed, setCollapsed] = useState(false);
+  const [mobileOpen, setMobileOpen] = useState(false);
   const [mounted, setMounted] = useState(false);
-  const [storeOpen, setStoreOpen] = useState(true);
+
+  const [activeOrdersCount, setActiveOrdersCount] = useState(0);
   const [trashCount, setTrashCount] = useState(0);
+  const [totalInStock, setTotalInStock] = useState(0);
+  const [outOfStockCount, setOutOfStockCount] = useState(0);
+  const [unreadNotifs, setUnreadNotifs] = useState(0);
+  const [recentNotifs, setRecentNotifs] = useState<any[]>([]);
+  const [notifsOpen, setNotifsOpen] = useState(false);
+  const notifRef = useRef<HTMLDivElement>(null);
 
-  // Topbar search & inventory KPI badges state
-  const [searchQuery, setSearchQuery] = useState('');
-  const [totalInStock, setTotalInStock] = useState<number>(0);
-  const [totalStockOut, setTotalStockOut] = useState<number>(0);
-  const [outOfStockCount, setOutOfStockCount] = useState<number>(0);
-  const [pendingOrdersCount, setPendingOrdersCount] = useState<number>(0);
-  const [pendingOrders, setPendingOrders] = useState<any[]>([]);
-  const [notifsOpen, setNotifsOpen] = useState<boolean>(false);
-
-  // Authentication guard: check if user has admin or store_manager role
-  const isAuthorized = user && (user.role === 'admin' || user.role === 'store_manager');
+  const dataEntryAllowedPaths = ['/admin/products', '/admin/products/add', '/admin/products/colors', '/admin/categories'];
+  const isDataEntryEditPath = /^\/admin\/products\/\d+\/edit$/.test(pathname);
+  const dataEntryBlocked = role === 'data_entry' && !dataEntryAllowedPaths.includes(pathname) && !isDataEntryEditPath;
+  const isAuthorized = !!user && ['admin', 'store_manager', 'data_entry'].includes(user.role) && !dataEntryBlocked;
 
   useEffect(() => {
     setMounted(true);
+    try {
+      if (localStorage.getItem('sidebar_collapsed') === 'true' && window.innerWidth >= 992) {
+        setCollapsed(true);
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
 
-    // If on /admin/login, don't run admin data fetches or redirection
-    if (pathname === '/admin/login') return;
+  useEffect(() => {
+    setMobileOpen(false);
+    setNotifsOpen(false);
+  }, [pathname]);
 
-    if (!authLoading && !isAuthorized) {
-      router.replace('/admin/login');
+  useEffect(() => {
+    const onDocClick = (e: MouseEvent) => {
+      if (!notifRef.current?.contains(e.target as Node)) setNotifsOpen(false);
+    };
+    document.addEventListener('mousedown', onDocClick);
+    return () => document.removeEventListener('mousedown', onDocClick);
+  }, []);
+
+  useEffect(() => {
+    if (!authLoading && dataEntryBlocked) {
+      router.replace('/admin/products?error=Access%20denied%20for%20Data%20Entry%20accounts.');
       return;
     }
+    if (!authLoading && !isAuthorized) {
+      router.replace('/?auth=1');
+      return;
+    }
+    if (authLoading || !isAuthorized || role === 'data_entry') return;
 
-    // Fetch trash count for sidebar badge
     fetch('/api/admin/trash')
       .then(r => r.json())
       .then(d => {
-        if (d.items) setTrashCount(d.items.length);
+        const ordCount = Array.isArray(d.items) ? d.items.length : 0;
+        const recCount = Array.isArray(d.trashItems) ? d.trashItems.length : 0;
+        setTrashCount(ordCount + recCount);
       })
       .catch(() => {});
 
-    // Fetch store status
-    fetch('/api/admin/settings')
-      .then(r => r.json())
-      .then(d => {
-        if (d.store_open !== undefined) setStoreOpen(d.store_open);
-      })
-      .catch(() => {});
-
-    // Fetch admin header stats & notifications
     fetch('/api/admin/stats')
       .then(r => r.json())
       .then(d => {
         if (d.status === 'success' && d.stats) {
-          if (d.stats.totalInStock !== undefined) setTotalInStock(d.stats.totalInStock);
-          if (d.stats.totalStockOut !== undefined) setTotalStockOut(d.stats.totalStockOut);
-          if (d.stats.outOfStockCount !== undefined) setOutOfStockCount(d.stats.outOfStockCount);
-          if (d.stats.pendingOrdersCount !== undefined) setPendingOrdersCount(d.stats.pendingOrdersCount);
-          if (d.stats.pendingOrders) setPendingOrders(d.stats.pendingOrders);
+          setActiveOrdersCount(Number(d.stats.totalOrders || 0));
+          setTotalInStock(Number(d.stats.totalInStock || 0));
+          setOutOfStockCount(Number(d.stats.outOfStockCount || 0));
         }
       })
       .catch(() => {});
-  }, [pathname, authLoading, isAuthorized, router]);
 
-  const handleSearchSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!searchQuery.trim()) {
-      router.push('/admin/products');
-    } else {
-      router.push(`/admin/products?search=${encodeURIComponent(searchQuery.trim())}`);
+    fetch('/api/admin/notifications')
+      .then(r => r.json())
+      .then(d => {
+        if (Array.isArray(d.notifications)) {
+          setRecentNotifs(d.notifications.slice(0, 5));
+          setUnreadNotifs(d.notifications.filter((n: any) => !n.is_read).length);
+        }
+      })
+      .catch(() => {});
+  }, [pathname, authLoading, isAuthorized, dataEntryBlocked, role, router]);
+
+  const toggleSidebarNav = () => {
+    if (window.innerWidth < 992) {
+      setMobileOpen(o => !o);
+      return;
+    }
+    setCollapsed(prev => {
+      const next = !prev;
+      try {
+        localStorage.setItem('sidebar_collapsed', String(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  };
+
+  const handleLogout = async () => {
+    const result = await Swal.fire({
+      title: 'Confirm Logout',
+      text: 'Are you sure you want to end your administration session?',
+      icon: 'question',
+      showCancelButton: true,
+      confirmButtonColor: '#dc3545',
+      cancelButtonColor: '#64748b',
+      confirmButtonText: 'Yes, Logout',
+      reverseButtons: true,
+    });
+    if (result.isConfirmed) {
+      await logout();
+      router.replace('/');
     }
   };
 
-  // Handle Login page without admin shell
-  if (pathname === '/admin/login') {
-    return <>{children}</>;
-  }
-
-  // Show loading spinner while authenticating
-  if (authLoading || !mounted) {
+  if (authLoading || !mounted || !isAuthorized) {
     return (
       <div
         style={{
@@ -102,414 +179,297 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
           color: 'var(--text)',
         }}
       >
-        <div
-          className="spinner-border text-primary"
-          style={{ width: '3rem', height: '3rem' }}
-          role="status"
-        >
-          <span className="visually-hidden">Loading...</span>
-        </div>
-        <p
-          className="mt-3 text-muted"
-          style={{ fontSize: '0.8rem', letterSpacing: '1.5px', textTransform: 'uppercase', fontWeight: 600 }}
-        >
-          Verifying Admin Access...
+        <div className="spinner-border text-primary" style={{ width: '2.5rem', height: '2.5rem' }} role="status" />
+        <p className="mt-3 text-muted small fw-semibold text-uppercase" style={{ letterSpacing: '1px' }}>
+          Loading Admin Panel...
         </p>
       </div>
     );
   }
 
-  // If not authorized, render nothing while router.replace executes
-  if (!isAuthorized) {
-    return (
-      <div
-        style={{
-          minHeight: '100vh',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          background: 'var(--bg)',
-        }}
-      >
-        <div className="spinner-border text-primary" role="status" />
-      </div>
-    );
-  }
-
-  const handleLogout = async () => {
-    const result = await Swal.fire({
-      title: 'Sign Out?',
-      text: 'Are you sure you want to end your administration session?',
-      icon: 'question',
-      showCancelButton: true,
-      confirmButtonColor: '#012a5e',
-      cancelButtonColor: '#dc3545',
-      confirmButtonText: 'Yes, Sign Out',
-    });
-
-    if (result.isConfirmed) {
-      logout();
-      router.replace('/admin/login');
-    }
+  const pageMeta = PAGE_META.find(m => m.match(pathname)) || {
+    title: 'Admin Panel',
+    icon: 'fas fa-cogs',
   };
 
-  const navItems = [
-    { section: 'Main' },
-    { name: 'Dashboard', path: '/admin', icon: 'fas fa-tachometer-alt' },
+  const navItems: NavEntry[] = [
+    { section: 'Main', hideForDataEntry: true },
+    { name: 'Dashboard', path: '/admin', icon: 'fas fa-tachometer-alt', hideForDataEntry: true },
 
     { section: 'Catalog' },
     { name: 'Products', path: '/admin/products', icon: 'fas fa-box' },
-    { name: 'Draft', path: '/admin/products?status=draft', icon: 'fas fa-file-alt' },
-    { name: 'Product Colors', path: '/admin/products/colors', icon: 'fas fa-palette' },
+    { name: 'Delivery Methods', path: '/admin/delivery-methods', icon: 'fas fa-truck', hideForDataEntry: true },
     { name: 'Categories', path: '/admin/categories', icon: 'fas fa-tags' },
-    { name: 'Inventory', path: '/admin/inventory', icon: 'fas fa-warehouse' },
+    { name: 'Inventory', path: '/admin/inventory', icon: 'fas fa-warehouse', hideForDataEntry: true },
 
-    { section: 'Sales' },
-    { name: 'Orders', path: '/admin/orders', icon: 'fas fa-shopping-cart' },
-    { name: 'Payments', path: '/admin/payments', icon: 'fas fa-credit-card' },
-    { name: 'Discounts & Coupons', path: '/admin/discounts', icon: 'fas fa-ticket-alt' },
-    { name: 'Delivery Methods', path: '/admin/delivery-methods', icon: 'fas fa-truck' },
-    { name: 'Shipping', path: '/admin/shipping', icon: 'fas fa-shipping-fast' },
+    { section: 'Sales', hideForDataEntry: true },
+    { name: 'Orders', path: '/admin/orders', icon: 'fas fa-shopping-cart', badge: activeOrdersCount, badgeClass: 'bg-primary', hideForDataEntry: true },
+    { name: 'Trash', path: '/admin/trash', icon: 'fas fa-trash-alt', badge: trashCount, badgeClass: 'bg-secondary', hideForDataEntry: true },
+    { name: 'Payments', path: '/admin/payments', icon: 'fas fa-credit-card', hideForDataEntry: true },
+    { name: 'Discounts & Coupons', path: '/admin/discounts', icon: 'fas fa-ticket-alt', hideForDataEntry: true },
+    { name: 'Shipping', path: '/admin/shipping', icon: 'fas fa-truck', hideForDataEntry: true },
 
-    { section: 'Users' },
-    { name: 'Customers', path: '/admin/customers', icon: 'fas fa-users' },
-    { name: 'Riders & Couriers', path: '/admin/riders', icon: 'fas fa-motorcycle' },
-    { name: 'Support', path: '/admin/support', icon: 'fas fa-headset' },
-    { name: 'Roles & Permissions', path: '/admin/roles', icon: 'fas fa-user-shield' },
+    { section: 'Users & Employees', hideForDataEntry: true },
+    { name: 'Customers', path: '/admin/customers', icon: 'fas fa-users', hideForDataEntry: true },
+    { name: 'Riders', path: '/admin/riders', icon: 'fas fa-motorcycle', hideForDataEntry: true },
+    { name: 'Support', path: '/admin/support', icon: 'fas fa-headset', hideForDataEntry: true },
+    { name: 'Roles & Permissions', path: '/admin/roles', icon: 'fas fa-user-shield', adminOnly: true, hideForDataEntry: true },
 
-    { section: 'Content & Reports' },
-    { name: 'Website Content', path: '/admin/content', icon: 'fas fa-file-alt' },
-    { name: 'Reports & Analytics', path: '/admin/reports', icon: 'fas fa-chart-line' },
+    { section: 'Reports & Analytics', hideForDataEntry: true },
+    { name: 'Reports & Analytics', path: '/admin/reports', icon: 'fas fa-chart-line', hideForDataEntry: true },
+    { name: 'Activity Log', path: '/admin/activity-log', icon: 'fas fa-history', hideForDataEntry: true },
 
-    { section: 'System' },
-    { name: 'Activity Log', path: '/admin/activity-log', icon: 'fas fa-history' },
-    { name: 'Notifications', path: '/admin/notifications', icon: 'fas fa-bell' },
-    { name: 'Trash / Recovery', path: '/admin/trash', icon: 'fas fa-trash-alt', badge: trashCount },
-    { name: 'Security & Settings', path: '/admin/settings', icon: 'fas fa-cog' },
+    { section: 'System', hideForDataEntry: true },
+    { name: 'Notifications', path: '/admin/notifications', icon: 'fas fa-bell', badge: unreadNotifs > 0 ? unreadNotifs : undefined, badgeClass: 'bg-danger', hideForDataEntry: true },
+    { name: 'Security & Settings', path: '/admin/settings', icon: 'fas fa-cog', adminOnly: true, hideForDataEntry: true },
   ];
+
+  const visibleNav = navItems.filter(item => {
+    if (role === 'data_entry' && item.hideForDataEntry) return false;
+    if (item.adminOnly && role !== 'admin') return false;
+    return true;
+  });
+
+  const isDataEntry = role === 'data_entry';
 
   return (
     <div className="admin-layout">
-      {/* SIDEBAR */}
-      <aside className={`admin-sidebar ${collapsed ? 'collapsed' : ''}`}>
-        <div className="d-flex align-items-center justify-content-between p-3 border-bottom" style={{ borderColor: 'var(--border)' }}>
-          {!collapsed && (
-            <Link href="/" className="d-flex align-items-center gap-2 text-decoration-none">
-              <img src="/uploads/logo.png" alt="ZORA" style={{ height: '38px', width: 'auto', objectFit: 'contain' }} />
+      {/* MOBILE HEADER matching legacy-php-new/admin/includes/header.php */}
+      <div className="admin-mobile-header">
+        <Link href="/admin" className="text-decoration-none d-flex align-items-center">
+          <img src="/uploads/logo.png" alt="ZORA" style={{ height: '30px', width: 'auto', objectFit: 'contain' }} />
+        </Link>
+        <div className="d-flex align-items-center gap-2">
+          {!isDataEntry && (
+            <Link
+              href="/admin/notifications"
+              className="btn btn-sm d-flex align-items-center justify-content-center position-relative"
+              style={{ color: 'var(--text)', background: 'var(--bg3)', borderRadius: '50px', width: '36px', height: '36px' }}
+              title="Notifications"
+            >
+              <i className="fas fa-bell"></i>
+              {unreadNotifs > 0 && (
+                <span className="position-absolute top-0 start-100 translate-middle badge rounded-pill bg-danger" style={{ fontSize: '0.58rem' }}>
+                  {unreadNotifs > 99 ? '99+' : unreadNotifs}
+                </span>
+              )}
             </Link>
           )}
           <button
             type="button"
-            className="btn btn-sm text-muted p-1 ms-auto"
-            style={{ borderRadius: '6px' }}
-            onClick={() => setCollapsed(!collapsed)}
-            title={collapsed ? 'Expand Sidebar' : 'Collapse Sidebar'}
+            onClick={toggleTheme}
+            className="btn btn-sm d-flex align-items-center justify-content-center"
+            style={{ color: 'var(--text)', background: 'var(--bg3)', borderRadius: '50px', width: '36px', height: '36px' }}
+            title="Toggle Dark Mode"
           >
-            <i className={`fas fa-${collapsed ? 'indent' : 'outdent'}`} style={{ fontSize: '1.1rem' }}></i>
+            <i className={`fas ${theme === 'dark' ? 'fa-sun text-warning' : 'fa-moon'}`}></i>
+          </button>
+          <button
+            type="button"
+            onClick={() => setMobileOpen(o => !o)}
+            className="btn btn-light rounded-circle shadow-sm d-flex align-items-center justify-content-center"
+            style={{ width: '38px', height: '38px' }}
+            aria-label="Open Menu"
+          >
+            <i className="fas fa-bars"></i>
+          </button>
+        </div>
+      </div>
+
+      {/* MOBILE OVERLAY */}
+      <div className={`sidebar-overlay ${mobileOpen ? 'show' : ''}`} onClick={() => setMobileOpen(false)} />
+
+      {/* SIDEBAR matching legacy-php-new/admin/includes/header.php */}
+      <aside className={`admin-sidebar ${collapsed ? 'collapsed' : ''} ${mobileOpen ? 'mobile-open' : ''}`}>
+        <div className="sidebar-logo-container admin-sidebar-header d-flex justify-content-between align-items-center">
+          <Link href="/" className="text-decoration-none d-flex align-items-center">
+            <img src="/uploads/logo.png" alt="ZORA" className="sidebar-logo-img" />
+          </Link>
+          <button
+            type="button"
+            onClick={toggleSidebarNav}
+            className="admin-sidebar-toggle-btn"
+            title="Toggle Sidebar"
+            aria-label="Toggle sidebar"
+          >
+            <i className="fas fa-bars"></i>
           </button>
         </div>
 
-        {/* Quick Back to Shop link */}
-        <div className="px-2 pt-2">
-          <Link
-            href="/"
-            className="admin-nav-item text-primary"
-            style={{ background: 'rgba(1, 42, 94, 0.05)', fontWeight: 600 }}
-            title="View Live Storefront"
-          >
-            <i className="fas fa-external-link-alt text-primary"></i>
-            {!collapsed && <span className="admin-nav-text">View Storefront</span>}
-          </Link>
-        </div>
-
-        <nav className="mt-2">
-          {navItems.map((item, idx) => {
+        <nav className="flex-grow-1">
+          {visibleNav.map((item, idx) => {
             if (item.section) {
-              return !collapsed ? (
-                <div key={idx} className="admin-nav-header">
-                  {item.section}
-                </div>
-              ) : (
-                <div key={idx} style={{ height: '10px' }} />
-              );
+              return <div key={`sec-${idx}`} className="admin-nav-header">{item.section}</div>;
             }
-
-            const isActive = item.path === '/admin'
-              ? pathname === '/admin'
-              : pathname.startsWith(item.path as string);
+            const isActive =
+              item.path === '/admin'
+                ? pathname === '/admin'
+                : pathname === item.path || pathname.startsWith(`${item.path}/`);
 
             return (
               <Link
-                key={idx}
-                href={item.path as string}
+                key={item.path}
+                href={item.path!}
                 className={`admin-nav-item ${isActive ? 'active' : ''}`}
-                title={collapsed ? item.name : undefined}
+                title={item.name}
               >
                 <i className={item.icon}></i>
-                {!collapsed && (
-                  <span className="admin-nav-text flex-grow-1">{item.name}</span>
-                )}
-                {!collapsed && Boolean(item.badge && item.badge > 0) && (
-                  <span className="badge bg-danger rounded-pill sidebar-badge ms-auto" style={{ fontSize: '0.68rem' }}>
-                    {item.badge}
+                <span className="admin-nav-text flex-grow-1 text-truncate">{item.name}</span>
+                {item.badge !== undefined && (
+                  <span className={`badge rounded-pill admin-nav-badge ${item.badgeClass || 'bg-primary'}`}>
+                    {item.badge > 99 ? '99+' : item.badge}
                   </span>
                 )}
               </Link>
             );
           })}
-
-          <div className="my-3 px-3">
-            <hr style={{ borderColor: 'var(--border)', margin: 0 }} />
-          </div>
-
-          {/* Rider Dashboard Shortcut */}
-          <Link
-            href="/rider"
-            className="admin-nav-item text-warning"
-            title="Rider Delivery View"
-          >
-            <i className="fas fa-biking"></i>
-            {!collapsed && <span className="admin-nav-text">Rider Delivery App</span>}
-          </Link>
-
-          {/* Logout button */}
-          <button
-            onClick={handleLogout}
-            className="admin-nav-item text-danger w-100 border-0 bg-transparent text-start"
-            title="Logout"
-          >
-            <i className="fas fa-sign-out-alt"></i>
-            {!collapsed && <span className="admin-nav-text">Sign Out</span>}
-          </button>
         </nav>
+
+        <div className="admin-sidebar-divider" style={{ marginTop: '1rem', marginBottom: '0.75rem', padding: '0 1rem' }}>
+          <hr style={{ borderColor: 'var(--border)', margin: 0 }} />
+        </div>
+
+        <div className="px-3 mb-2 d-none d-lg-block admin-sidebar-current-page text-truncate" style={{ color: 'var(--text3)', fontSize: '0.8rem' }}>
+          <i className={`${pageMeta.icon} me-2 text-primary`}></i>
+          <span className="fw-bold">{pageMeta.title}</span>
+        </div>
+
+        <div className="admin-sidebar-footer">
+          <Link href="/" target="_blank" rel="noopener" className="admin-sidebar-storefront-btn" title="View Storefront">
+            <i className="fas fa-store"></i> <span>View Storefront</span>
+          </Link>
+          <button type="button" onClick={handleLogout} className="admin-sidebar-logout-btn" title="Logout">
+            <i className="fas fa-sign-out-alt"></i> <span>Logout</span>
+          </button>
+        </div>
       </aside>
 
-      {/* MAIN CONTAINER */}
+      {/* MAIN WORKSPACE */}
       <div className="admin-main">
-        {/* TOPBAR */}
-        <header className="admin-topbar">
-          <div className="d-flex align-items-center gap-3 flex-grow-1">
-            <button
-              className="btn btn-light d-md-none"
-              onClick={() => setCollapsed(!collapsed)}
+        {/* FIXED COMPACT HEADER matching legacy-php-new/admin/includes/header.php */}
+        <header className="dashboard-header-fixed d-flex justify-content-between align-items-center shadow-sm">
+          <div className="d-flex align-items-center gap-2 min-w-0">
+            <span
+              className="d-inline-flex align-items-center justify-content-center rounded-2 flex-shrink-0"
+              style={{ width: '28px', height: '28px', background: 'rgba(37, 99, 235, 0.10)', color: 'var(--primary)', fontSize: '0.8rem' }}
             >
-              <i className="fas fa-bars"></i>
-            </button>
-
-            {/* Admin Product Search Bar (exact legacy form) */}
-            <form onSubmit={handleSearchSubmit} className="d-none d-md-flex align-items-center m-0 flex-grow-1" style={{ maxWidth: '380px' }}>
-              <div className="input-group w-100">
-                <input
-                  type="text"
-                  className="form-control admin-search-input"
-                  placeholder="Search products..."
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                />
-                <button
-                  type="submit"
-                  className="btn btn-primary"
-                  style={{
-                    borderRadius: '0 50px 50px 0',
-                    padding: '0 18px',
-                    backgroundColor: '#012a5e',
-                    borderColor: '#012a5e',
-                  }}
-                  title="Search"
-                >
-                  <i className="fas fa-search"></i>
-                </button>
-              </div>
-            </form>
-
-            <div className="d-none d-xl-flex align-items-center gap-2">
-              <span
-                className={`badge rounded-pill ${storeOpen ? 'bg-success' : 'bg-danger'}`}
-                style={{ fontSize: '0.72rem', padding: '0.35rem 0.65rem' }}
-              >
-                <i className="fas fa-circle me-1 small"></i>
-                {storeOpen ? 'Store Online' : 'Store Offline'}
-              </span>
-            </div>
+              <i className={pageMeta.icon}></i>
+            </span>
+            <span className="fw-bold text-truncate" style={{ fontSize: '0.88rem', color: 'var(--text)', letterSpacing: '0.1px' }}>
+              {pageMeta.title}
+            </span>
           </div>
 
-          <div className="d-flex align-items-center gap-2 gap-lg-3">
-            {/* Order Notifications Bell Dropdown */}
-            <div className="position-relative d-none d-md-block">
-              <button
-                type="button"
-                onClick={() => setNotifsOpen(!notifsOpen)}
-                className="btn btn-sm d-flex align-items-center justify-content-center position-relative"
-                style={{
-                  color: 'var(--text)',
-                  background: 'var(--bg3)',
-                  borderRadius: '50px',
-                  width: '38px',
-                  height: '38px',
-                  boxShadow: 'none',
-                  border: '1px solid var(--border)',
-                }}
-                title="Order Notifications"
-              >
-                <i className="fas fa-bell"></i>
-                {pendingOrdersCount > 0 && (
-                  <span
-                    className="position-absolute top-0 start-100 translate-middle badge rounded-pill bg-danger"
-                    style={{ fontSize: '0.62rem', padding: '0.22em 0.45em' }}
-                  >
-                    {pendingOrdersCount > 99 ? '99+' : pendingOrdersCount}
-                  </span>
-                )}
-              </button>
-
-              {notifsOpen && (
-                <div
-                  className="dropdown-menu show shadow-lg border-0 position-absolute end-0 mt-2"
-                  style={{
-                    width: '320px',
-                    maxHeight: '400px',
-                    overflowY: 'auto',
-                    zIndex: 1050,
-                    background: 'var(--card)',
-                    borderRadius: '12px',
-                    padding: '0',
-                    border: '1px solid var(--border)',
-                  }}
+          <div className="d-flex align-items-center gap-2">
+            {!isDataEntry && (
+              <div className="position-relative d-none d-md-block" ref={notifRef}>
+                <button
+                  type="button"
+                  onClick={() => setNotifsOpen(o => !o)}
+                  className="btn btn-sm d-flex align-items-center justify-content-center position-relative p-0"
+                  style={{ color: 'var(--text)', background: 'var(--bg3)', borderRadius: '50px', width: '30px', height: '30px', fontSize: '0.8rem', border: 0 }}
+                  title="Notifications"
                 >
-                  <div className="px-3 py-2 border-bottom d-flex justify-content-between align-items-center" style={{ background: 'var(--bg3)', borderTopLeftRadius: '12px', borderTopRightRadius: '12px' }}>
-                    <h6 className="text-uppercase fw-bold m-0" style={{ color: 'var(--text3)', fontSize: '0.72rem', letterSpacing: '0.5px' }}>
-                      Pending Orders ({pendingOrdersCount})
-                    </h6>
-                    <span className="badge bg-warning text-dark" style={{ fontSize: '0.62rem' }}>Live</span>
-                  </div>
-
-                  {pendingOrders && pendingOrders.length > 0 ? (
-                    <div>
-                      {pendingOrders.map((o: any) => (
-                        <Link
-                          key={o.id}
-                          href={`/admin/orders?id=${o.id}`}
-                          onClick={() => setNotifsOpen(false)}
-                          className="dropdown-item py-2 px-3 d-flex justify-content-between align-items-center border-bottom text-decoration-none"
-                          style={{ color: 'var(--text)', transition: 'background 0.2s' }}
-                        >
-                          <div>
-                            <div className="fw-bold" style={{ fontSize: '0.82rem' }}>Order #{o.order_number || o.id}</div>
-                            <div className="text-muted" style={{ fontSize: '0.7rem' }}>
-                              {new Date(o.created_at).toLocaleDateString()} &bull; {new Date(o.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                            </div>
-                          </div>
-                          <div className="fw-bold text-success" style={{ fontSize: '0.82rem' }}>
-                            RWF {Number(o.total_amount).toLocaleString()}
-                          </div>
-                        </Link>
-                      ))}
-                      <div className="p-2 text-center">
-                        <Link
-                          href="/admin/orders?status=pending"
-                          onClick={() => setNotifsOpen(false)}
-                          className="text-primary fw-bold text-decoration-none small"
-                        >
-                          View All Pending Orders &rarr;
-                        </Link>
-                      </div>
-                    </div>
-                  ) : (
-                    <div className="text-muted text-center py-4 small">
-                      <i className="fas fa-check-circle text-success mb-2 d-block" style={{ fontSize: '1.4rem' }}></i>
-                      No pending orders
-                    </div>
+                  <i className="fas fa-bell"></i>
+                  {unreadNotifs > 0 && (
+                    <span className="position-absolute top-0 start-100 translate-middle badge rounded-pill bg-danger" style={{ fontSize: '0.55rem' }}>
+                      {unreadNotifs > 99 ? '99+' : unreadNotifs}
+                    </span>
                   )}
-                </div>
-              )}
-            </div>
-
-            {/* Dark Mode Switch */}
-            <button
-              onClick={toggleTheme}
-              className="btn btn-sm d-flex align-items-center justify-content-center"
-              style={{
-                color: 'var(--text)',
-                background: 'var(--bg3)',
-                borderRadius: '50px',
-                width: '38px',
-                height: '38px',
-                boxShadow: 'none',
-                border: '1px solid var(--border)',
-              }}
-              title="Toggle theme"
-              aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} mode`}
-              aria-pressed={theme === 'dark'}
-            >
-              <i className={`fas fa-${theme === 'dark' ? 'sun text-warning' : 'moon'}`}></i>
-            </button>
-
-            {/* 3 Live Inventory KPI Badges (Legacy Replica) */}
-            <div className="topbar-kpi-badge d-none d-lg-flex" title="Total inventory remaining in stock">
-              <span className="kpi-sub">IN STOCK</span>
-              <span className="kpi-num" style={{ color: '#10b981' }}>{totalInStock.toLocaleString()}</span>
-            </div>
-
-            <div className="topbar-kpi-badge d-none d-lg-flex" title="Total units sold & delivered">
-              <span className="kpi-sub">STOCK OUT (SOLD)</span>
-              <span className="kpi-num" style={{ color: 'var(--accent)' }}>{totalStockOut.toLocaleString()}</span>
-            </div>
-
-            {outOfStockCount > 0 && (
-              <div
-                className="topbar-kpi-badge d-none d-lg-flex"
-                style={{ background: 'rgba(239, 68, 68, 0.08)', borderColor: 'rgba(239, 68, 68, 0.25)' }}
-                title="Products with 0 stock left"
-              >
-                <span className="kpi-sub" style={{ color: '#ef4444' }}>OUT OF STOCK</span>
-                <span className="kpi-num" style={{ color: '#ef4444' }}>{outOfStockCount.toLocaleString()}</span>
+                </button>
+                {notifsOpen && (
+                  <div
+                    className="dropdown-menu dropdown-menu-end show shadow border-0 position-absolute end-0 mt-2"
+                    style={{ width: '320px', maxHeight: '400px', overflowY: 'auto', zIndex: 1050, background: 'var(--card)', border: '1px solid var(--border)' }}
+                  >
+                    <div className="dropdown-header text-uppercase fw-bold d-flex justify-content-between align-items-center" style={{ color: 'var(--text3)' }}>
+                      <span>Notifications ({unreadNotifs})</span>
+                      <Link href="/admin/notifications" onClick={() => setNotifsOpen(false)} className="text-primary text-decoration-none" style={{ fontSize: '0.72rem', textTransform: 'none' }}>
+                        Manage
+                      </Link>
+                    </div>
+                    {recentNotifs.length > 0 ? (
+                      <>
+                        {recentNotifs.map((rn: any) => (
+                          <Link
+                            key={rn.id}
+                            href={rn.link && rn.link !== '#' && rn.link.startsWith('/') ? rn.link : '/admin/notifications'}
+                            onClick={() => setNotifsOpen(false)}
+                            className="dropdown-item py-2"
+                            style={{ color: 'var(--text)', whiteSpace: 'normal' }}
+                          >
+                            <div className="fw-semibold" style={{ fontSize: '0.82rem', lineHeight: 1.3 }}>{rn.message}</div>
+                            <div className="text-muted" style={{ fontSize: '0.7rem' }}>
+                              <i className="far fa-clock me-1"></i>
+                              {new Date(rn.created_at).toLocaleString()}
+                            </div>
+                          </Link>
+                        ))}
+                        <hr className="dropdown-divider my-1" />
+                        <Link href="/admin/notifications" onClick={() => setNotifsOpen(false)} className="dropdown-item text-center text-primary fw-bold small">
+                          View All Notifications
+                        </Link>
+                      </>
+                    ) : (
+                      <div className="text-muted text-center py-3 small">No notifications</div>
+                    )}
+                  </div>
+                )}
               </div>
             )}
 
-            {/* Language Switch */}
             <button
-              onClick={toggleLanguage}
-              className="btn btn-sm btn-outline-secondary d-flex align-items-center gap-1"
-              style={{ fontSize: '0.75rem', borderRadius: '20px', padding: '0.35rem 0.65rem' }}
+              type="button"
+              onClick={toggleTheme}
+              className="btn btn-sm d-none d-md-flex align-items-center justify-content-center p-0"
+              style={{ color: 'var(--text)', background: 'var(--bg3)', borderRadius: '50px', width: '30px', height: '30px', fontSize: '0.8rem', border: 0 }}
+              title="Toggle Dark Mode"
             >
-              <i className="fas fa-globe"></i>
-              <span>{lang.toUpperCase()}</span>
+              <i className={`fas ${theme === 'dark' ? 'fa-sun text-warning' : 'fa-moon'}`}></i>
             </button>
 
-            {/* User Profile */}
-            <div className="d-flex align-items-center gap-2 ps-2 border-start" style={{ borderColor: 'var(--border)' }}>
-              <div
-                style={{
-                  width: '38px',
-                  height: '38px',
-                  borderRadius: '50%',
-                  background: 'var(--primary)',
-                  color: '#fff',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  fontWeight: 700,
-                  fontSize: '0.9rem',
-                }}
+            {isDataEntry ? (
+              <span
+                className="badge border px-2 py-1 d-inline-flex align-items-center gap-2"
+                style={{ background: 'rgba(245, 158, 11, 0.14)', color: '#b45309', borderColor: 'rgba(245, 158, 11, 0.35)', height: '30px' }}
               >
-                {user ? (user.first_name?.[0] || 'A') : 'A'}
-              </div>
-              <div className="d-none d-xl-block text-start">
-                <div className="fw-bold" style={{ fontSize: '0.82rem', lineHeight: 1.1 }}>
-                  {user ? `${user.first_name} ${user.last_name || ''}` : 'Administrator'}
+                <i className="fas fa-user-edit"></i>
+                <span>{user.first_name} · Data Entry</span>
+              </span>
+            ) : (
+              <>
+                <div
+                  className="badge border px-2 py-1 shadow-sm d-none d-md-flex align-items-center gap-2"
+                  style={{ background: 'var(--bg3)', borderColor: 'var(--border)', height: '30px' }}
+                >
+                  <span style={{ fontSize: '0.62rem', textTransform: 'uppercase', color: 'var(--text3)' }}>Total Stock</span>
+                  <span className="fw-bold tabular-nums" style={{ fontSize: '0.85rem', color: 'var(--primary)' }}>
+                    {totalInStock.toLocaleString()}
+                  </span>
                 </div>
-                <small className="text-muted" style={{ fontSize: '0.7rem' }}>
-                  {role ? role.toUpperCase() : 'SUPER ADMIN'}
-                </small>
-              </div>
-            </div>
+                <div
+                  className="badge border px-2 py-1 shadow-sm d-none d-md-flex align-items-center gap-2"
+                  style={{ background: 'var(--bg3)', borderColor: 'var(--border)', height: '30px' }}
+                >
+                  <span style={{ fontSize: '0.62rem', textTransform: 'uppercase', color: '#ef4444' }}>Out of Stock</span>
+                  <span className="fw-bold tabular-nums" style={{ fontSize: '0.85rem', color: '#ef4444' }}>
+                    {outOfStockCount.toLocaleString()}
+                  </span>
+                </div>
+              </>
+            )}
           </div>
         </header>
 
-        {/* ADMIN VIEWPORT CONTENT */}
         <main className="admin-content">
           {children}
         </main>
+        <footer
+          className="text-center small text-muted py-3 mt-4 border-top"
+          style={{ borderColor: 'var(--border)', fontSize: '0.76rem' }}
+        >
+          © 2026 Zora Shop Rwanda. All rights reserved.
+        </footer>
       </div>
     </div>
   );

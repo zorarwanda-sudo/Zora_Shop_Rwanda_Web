@@ -4,13 +4,14 @@ import React from 'react';
 import Link from 'next/link';
 import { Product } from '@/types';
 import { useWishlist } from '@/context/WishlistContext';
-import { useCart } from '@/context/CartContext';
 import { useLanguage } from '@/context/LanguageContext';
+import { productUrl } from '@/lib/productUrl';
 
 interface ProductCardProps {
   product: Product;
   storeOrderStatus?: 'enable' | 'disable';
   storeOrderMessage?: string;
+  showDiscount?: boolean;
 }
 
 function uploadUrl(image?: string | null) {
@@ -24,29 +25,29 @@ function uploadUrl(image?: string | null) {
 export function ProductCard({
   product,
   storeOrderStatus = 'enable',
-  storeOrderMessage = 'Orders Disabled'
+  storeOrderMessage = 'Orders Disabled',
+  showDiscount = true
 }: ProductCardProps) {
   const { isWishlisted, toggleWishlist } = useWishlist();
-  const { addToCart } = useCart();
   const { t } = useLanguage();
+  const [imageLoaded, setImageLoaded] = React.useState(false);
 
   const isFav = isWishlisted(product.id);
   const isOutOfStock = product.stock <= 0;
   const isOrderingDisabled = storeOrderStatus === 'disable';
   const isBtnDisabled = isOutOfStock || isOrderingDisabled;
+  const discountExpiry = product.discount_expiry ? Date.parse(product.discount_expiry) : Number.NaN;
+  const isDiscountActive = Boolean(
+    product.discount_price
+    && product.discount_price > 0
+    && (!product.discount_expiry || product.discount_expiry.startsWith('0000-00-00') || Number.isNaN(discountExpiry) || discountExpiry > Date.now())
+  );
 
   const btnText = isOrderingDisabled
     ? storeOrderMessage
     : isOutOfStock
     ? t('out_of_stock')
     : t('add_to_cart');
-
-  const handleQuickAdd = (e: React.MouseEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    if (isBtnDisabled) return;
-    addToCart(product, 1);
-  };
 
   const handleWishlistClick = (e: React.MouseEvent) => {
     e.preventDefault();
@@ -59,17 +60,25 @@ export function ProductCard({
   return (
     <article className="product-card h-100 shadow-sm">
       {/* Product Image Area */}
-      <Link href={`/product/${product.id}`} className="product-card-image-link text-decoration-none">
+      <Link href={productUrl(product.id)} className="product-card-image-link text-decoration-none">
         <div className="product-image position-relative">
           <img
             src={imageSrc}
             alt={product.name}
             loading="lazy"
+            className={imageLoaded ? 'product-image-loaded' : 'product-image-loading'}
+            onLoad={() => setImageLoaded(true)}
             onError={e => {
+              setImageLoaded(true);
               if (e.currentTarget.src.endsWith('/uploads/default_product.jpg')) return;
               e.currentTarget.src = '/uploads/default_product.jpg';
             }}
           />
+          {!imageLoaded && (
+            <div className="product-image-loader" aria-label="Loading product image">
+              <span className="product-image-spinner"></span>
+            </div>
+          )}
 
           {/* Badges */}
           {isOutOfStock && (
@@ -77,8 +86,8 @@ export function ProductCard({
               {t('out_of_stock')}
             </div>
           )}
-          {!isOutOfStock && product.is_new && (
-            <div className="product-badge bg-success text-white position-absolute" style={{ top: '10px', left: '10px', zIndex: 2 }}>
+          {product.is_new && (
+            <div className="product-badge bg-success text-white position-absolute" style={{ top: '10px', left: 'auto', right: '12px', zIndex: 2 }}>
               NEW
             </div>
           )}
@@ -100,7 +109,7 @@ export function ProductCard({
       {/* Product Body Area */}
       <div className="product-body">
         <div className="product-card-info">
-          <Link href={`/product/${product.id}`} className="text-decoration-none">
+          <Link href={productUrl(product.id)} className="text-decoration-none">
             <div className="product-name notranslate" title={product.name}>
               {product.name}
             </div>
@@ -110,18 +119,18 @@ export function ProductCard({
         <div className="product-card-purchase">
           {/* Pricing */}
           <div className="product-card-price">
-            {product.discount_price && product.discount_price > 0 ? (
+            {showDiscount && isDiscountActive ? (
               <div className="product-price product-card-discount">
                 <span className="text-danger fw-bold" style={{ fontSize: '0.92rem' }}>
-                  {product.discount_price.toLocaleString()} RFW
+                  {product.discount_price.toLocaleString()} RWF
                 </span>
                 <del className="text-muted ms-1" style={{ fontSize: '0.7rem' }}>
-                  {product.price.toLocaleString()} RFW
+                  {product.price.toLocaleString()} RWF
                 </del>
               </div>
             ) : (
               <div className="product-price">
-                {product.price.toLocaleString()} RFW
+                {product.price.toLocaleString()} RWF
               </div>
             )}
           </div>
@@ -136,13 +145,9 @@ export function ProductCard({
               <i className="fas fa-shopping-cart"></i> {btnText}
             </button>
           ) : (
-            <button
-              type="button"
-              onClick={handleQuickAdd}
-              className="btn-add-cart product-card-action"
-            >
+            <Link href={productUrl(product.id)} className="btn-add-cart product-card-action text-decoration-none">
               <i className="fas fa-shopping-cart" aria-hidden="true"></i> {btnText}
-            </button>
+            </Link>
           )}
         </div>
       </div>

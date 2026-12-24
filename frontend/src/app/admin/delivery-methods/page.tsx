@@ -1,30 +1,28 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import Swal from 'sweetalert2';
-
-interface DeliveryMethod {
-  id: number;
-  name: string;
-  price: number;
-  is_active: boolean;
-}
+import { DeliveryMethod } from '@/types';
+import { ActionMenu } from '@/components/admin/ActionMenu';
 
 export default function AdminDeliveryMethodsPage() {
   const [methods, setMethods] = useState<DeliveryMethod[]>([]);
   const [loading, setLoading] = useState(true);
-  const [modalOpen, setModalOpen] = useState(false);
-  const [editId, setEditId] = useState<number | null>(null);
+  const [selectedIds, setSelectedIds] = useState<number[]>([]);
+
+  const [showModal, setShowModal] = useState(false);
+  const [editingId, setEditingId] = useState(0);
   const [name, setName] = useState('');
-  const [price, setPrice] = useState(0);
+  const [price, setPrice] = useState('0');
   const [isActive, setIsActive] = useState(true);
+  const [saving, setSaving] = useState(false);
 
   const loadMethods = async () => {
     setLoading(true);
     try {
       const res = await fetch('/api/delivery-methods');
       const data = await res.json();
-      if (data.methods) setMethods(data.methods);
+      setMethods(Array.isArray(data.methods) ? data.methods : []);
     } catch (err) {
       console.error(err);
     } finally {
@@ -36,108 +34,130 @@ export default function AdminDeliveryMethodsPage() {
     loadMethods();
   }, []);
 
-  const openAddModal = () => {
-    setEditId(null);
-    setName('');
-    setPrice(0);
-    setIsActive(true);
-    setModalOpen(true);
-  };
-
-  const openEditModal = (m: DeliveryMethod) => {
-    setEditId(m.id);
-    setName(m.name);
-    setPrice(m.price);
-    setIsActive(m.is_active);
-    setModalOpen(true);
+  const openModal = (m?: DeliveryMethod) => {
+    setEditingId(m?.id || 0);
+    setName(m?.name || '');
+    setPrice(String(m?.price ?? 0));
+    setIsActive(m ? !!m.is_active : true);
+    setShowModal(true);
   };
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!name.trim()) return;
+    setSaving(true);
     try {
       const res = await fetch('/api/delivery-methods', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          id: editId || undefined,
-          name,
-          price: Number(price),
-          is_active: isActive
-        })
+          id: editingId || undefined,
+          name: name.trim(),
+          price: Number(price || 0),
+          is_active: isActive,
+        }),
       });
       const data = await res.json();
-      if (data.status === 'success') {
-        Swal.fire({
-          toast: true,
-          position: 'top-end',
-          icon: 'success',
-          title: editId ? 'Method updated!' : 'Method created!',
-          timer: 2000,
-          showConfirmButton: false
-        });
-        setModalOpen(false);
-        loadMethods();
-      } else {
-        Swal.fire('Error', data.message || 'Failed to save method', 'error');
-      }
-    } catch (err: any) {
-      Swal.fire('Error', err.message, 'error');
+      if (!res.ok || data.status !== 'success') throw new Error(data.message || 'Failed to save.');
+      setShowModal(false);
+      Swal.fire({ toast: true, position: 'top-end', icon: 'success', title: 'Saved successfully', timer: 1400, showConfirmButton: false });
+      loadMethods();
+    } catch (err) {
+      Swal.fire('Error', err instanceof Error ? err.message : 'Unable to save.', 'error');
+    } finally {
+      setSaving(false);
     }
   };
 
-  const handleDelete = async (id: number) => {
+  const handleToggleActive = async (m: DeliveryMethod) => {
+    const res = await fetch('/api/delivery-methods', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: m.id, name: m.name, price: m.price, is_active: !m.is_active }),
+    });
+    if (res.ok) loadMethods();
+  };
+
+  const handleDelete = async (m: DeliveryMethod) => {
     const confirm = await Swal.fire({
-      title: 'Delete Delivery Method?',
-      text: 'Are you sure you want to remove this delivery option?',
+      title: 'Confirm Deletion',
+      text: 'Delete this delivery method?',
       icon: 'warning',
       showCancelButton: true,
       confirmButtonColor: '#dc3545',
-      confirmButtonText: 'Yes, delete'
+      cancelButtonColor: '#64748b',
+      confirmButtonText: 'Yes, Delete',
+      reverseButtons: true,
     });
-
-    if (confirm.isConfirmed) {
-      try {
-        const res = await fetch(`/api/delivery-methods?id=${id}`, { method: 'DELETE' });
-        const data = await res.json();
-        if (data.status === 'success') {
-          Swal.fire({
-            toast: true,
-            position: 'top-end',
-            icon: 'success',
-            title: 'Method removed!',
-            timer: 2000,
-            showConfirmButton: false
-          });
-          loadMethods();
-        }
-      } catch (err: any) {
-        Swal.fire('Error', err.message, 'error');
-      }
+    if (!confirm.isConfirmed) return;
+    const res = await fetch(`/api/delivery-methods?id=${m.id}`, { method: 'DELETE' });
+    if (res.ok) {
+      setSelectedIds(prev => prev.filter(id => id !== m.id));
+      Swal.fire({ toast: true, position: 'top-end', icon: 'success', title: 'Delivery method deleted', timer: 1400, showConfirmButton: false });
+      loadMethods();
     }
   };
 
+  const handleBulkDelete = async () => {
+    if (!selectedIds.length) return;
+    const confirm = await Swal.fire({
+      title: 'Confirm Deletion',
+      text: `Delete ${selectedIds.length} selected delivery methods?`,
+      icon: 'warning',
+      showCancelButton: true,
+      confirmButtonColor: '#dc3545',
+      cancelButtonColor: '#64748b',
+      confirmButtonText: 'Delete Selected',
+      reverseButtons: true,
+    });
+    if (!confirm.isConfirmed) return;
+    for (const id of selectedIds) {
+      await fetch(`/api/delivery-methods?id=${id}`, { method: 'DELETE' });
+    }
+    setSelectedIds([]);
+    loadMethods();
+  };
+
+  const toggleAll = (checked: boolean) => setSelectedIds(checked ? methods.map(m => m.id) : []);
+  const toggleOne = (id: number) => setSelectedIds(prev => (prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]));
+
   return (
-    <div className="admin-page-container">
-      <div className="d-flex justify-content-between align-items-center mb-4 flex-wrap gap-2">
-        <div>
-          <h2 className="admin-page-title m-0" style={{ fontFamily: "'Playfair Display', serif", color: 'var(--primary)', fontWeight: 700 }}>
-            <i className="fas fa-truck me-2 text-accent"></i> Delivery Methods
-          </h2>
-          <small className="text-muted">Configure shipping carriers, dispatch rates, and delivery speeds.</small>
-        </div>
-        <button className="btn btn-primary" onClick={openAddModal} style={{ background: 'var(--primary)', borderColor: 'var(--primary)' }}>
-          <i className="fas fa-plus me-2"></i> Add Method
+    <div>
+      <div className="d-flex justify-content-end align-items-center mb-2">
+        <button type="button" className="btn btn-sm btn-primary" onClick={() => openModal()}>
+          <i className="fas fa-plus me-1"></i> Add Method
         </button>
       </div>
 
-      <div className="dashboard-card">
+      {selectedIds.length > 0 && (
+        <div className="bulk-action-bar d-flex align-items-center justify-content-between p-2 px-3 mb-3 rounded-3 shadow-sm">
+          <div className="d-flex align-items-center gap-2">
+            <i className="fas fa-check-square text-primary"></i>
+            <span className="fw-bold">{selectedIds.length} selected</span>
+          </div>
+          <button type="button" className="btn btn-sm btn-danger rounded-pill px-3" onClick={handleBulkDelete}>
+            <i className="fas fa-trash-alt me-1"></i> Delete Selected
+          </button>
+        </div>
+      )}
+
+      <div className="admin-card admin-table-card p-3 p-md-4">
         <div className="table-responsive">
-          <table className="table table-hover align-middle mb-0">
-            <thead className="text-uppercase text-muted" style={{ fontSize: '0.72rem', letterSpacing: '1px' }}>
+          <table className="table admin-table align-middle mb-0">
+            <thead>
               <tr>
-                <th>#</th>
+                <th style={{ width: '40px' }}>
+                  <input
+                    type="checkbox"
+                    className="form-check-input"
+                    checked={methods.length > 0 && selectedIds.length === methods.length}
+                    onChange={e => toggleAll(e.target.checked)}
+                    title="Select All"
+                  />
+                </th>
+                <th style={{ width: '50px' }}>No</th>
                 <th>ID</th>
-                <th>Method Name</th>
+                <th>Name</th>
                 <th>Price (RFW)</th>
                 <th>Status</th>
                 <th>Actions</th>
@@ -145,102 +165,71 @@ export default function AdminDeliveryMethodsPage() {
             </thead>
             <tbody>
               {loading ? (
-                <tr>
-                  <td colSpan={6} className="text-center py-4 text-muted">
-                    Loading methods...
-                  </td>
-                </tr>
-              ) : methods.length > 0 ? (
+                <tr><td colSpan={7} className="text-center py-4 text-muted">Loading...</td></tr>
+              ) : methods.length === 0 ? (
+                <tr><td colSpan={7} className="text-center py-4 text-muted">No delivery methods found.</td></tr>
+              ) : (
                 methods.map((m, idx) => (
                   <tr key={m.id}>
-                    <td>{idx + 1}</td>
-                    <td className="fw-bold" style={{ color: 'var(--primary)' }}>#{m.id}</td>
-                    <td className="fw-semibold">{m.name}</td>
-                    <td className="fw-bold" style={{ color: 'var(--accent)' }}>{Number(m.price).toLocaleString()} RFW</td>
                     <td>
-                      <span className={`badge rounded-pill ${m.is_active ? 'bg-success' : 'bg-secondary'}`} style={{ fontSize: '0.72rem' }}>
-                        {m.is_active ? 'Active' : 'Disabled'}
-                      </span>
+                      <input type="checkbox" className="form-check-input" checked={selectedIds.includes(m.id)} onChange={() => toggleOne(m.id)} />
+                    </td>
+                    <td className="text-muted fw-bold">{idx + 1}</td>
+                    <td className="text-muted fw-bold">#{m.id}</td>
+                    <td className="fw-bold" style={{ color: 'var(--text)' }}>{m.name}</td>
+                    <td className="text-success fw-bold tabular-nums">{Number(m.price || 0).toLocaleString()}</td>
+                    <td>
+                      {m.is_active ? <span className="badge bg-success">Active</span> : <span className="badge bg-secondary">Inactive</span>}
                     </td>
                     <td>
-                      <div className="d-flex gap-2">
-                        <button className="btn btn-sm btn-outline-primary" onClick={() => openEditModal(m)} title="Edit">
-                          <i className="fas fa-edit"></i>
-                        </button>
-                        <button className="btn btn-sm btn-outline-danger" onClick={() => handleDelete(m.id)} title="Delete">
-                          <i className="fas fa-trash"></i>
-                        </button>
-                      </div>
+                      <ActionMenu
+                        items={[
+                          { label: 'Edit Method', icon: 'fas fa-edit', iconClass: 'text-primary', onClick: () => openModal(m) },
+                          {
+                            label: m.is_active ? 'Deactivate' : 'Activate',
+                            icon: m.is_active ? 'fas fa-toggle-off' : 'fas fa-toggle-on',
+                            iconClass: m.is_active ? 'text-warning' : 'text-success',
+                            onClick: () => void handleToggleActive(m),
+                          },
+                          { divider: true },
+                          { label: 'Delete Method', icon: 'fas fa-trash', iconClass: 'text-danger', danger: true, onClick: () => void handleDelete(m) },
+                        ]}
+                      />
                     </td>
                   </tr>
                 ))
-              ) : (
-                <tr>
-                  <td colSpan={6} className="text-center py-4 text-muted">
-                    No delivery methods found.
-                  </td>
-                </tr>
               )}
             </tbody>
           </table>
         </div>
       </div>
 
-      {/* Modal */}
-      {modalOpen && (
-        <div className="modal show d-block" tabIndex={-1} style={{ background: 'rgba(0,0,0,0.5)' }}>
-          <div className="modal-dialog modal-dialog-centered">
-            <div className="modal-content" style={{ background: 'var(--card)', color: 'var(--text)', borderRadius: '12px' }}>
+      {showModal && (
+        <div className="modal d-block" style={{ background: 'rgba(15,23,42,0.55)', zIndex: 1055 }} onClick={() => setShowModal(false)}>
+          <div className="modal-dialog modal-dialog-centered" onClick={e => e.stopPropagation()}>
+            <div className="modal-content" style={{ background: 'var(--card)', color: 'var(--text)', border: '1px solid var(--border)' }}>
+              <div className="modal-header border-0">
+                <h5 className="modal-title fw-bold">{editingId > 0 ? 'Edit Delivery Method' : 'Add Delivery Method'}</h5>
+                <button type="button" className="btn-close" onClick={() => setShowModal(false)} />
+              </div>
               <form onSubmit={handleSave}>
-                <div className="modal-header border-bottom" style={{ borderColor: 'var(--border)' }}>
-                  <h5 className="modal-title fw-bold" style={{ color: 'var(--primary)' }}>
-                    {editId ? 'Edit Delivery Method' : 'Add Delivery Method'}
-                  </h5>
-                  <button type="button" className="btn-close" onClick={() => setModalOpen(false)}></button>
-                </div>
-                <div className="modal-body p-4">
+                <div className="modal-body">
                   <div className="mb-3">
-                    <label className="form-label fw-semibold">Method Name</label>
-                    <input
-                      type="text"
-                      className="form-control"
-                      placeholder="e.g. Express Courier, Standard Delivery"
-                      value={name}
-                      onChange={(e) => setName(e.target.value)}
-                      required
-                    />
+                    <label className="form-label">Method Name</label>
+                    <input type="text" className="form-control" value={name} onChange={e => setName(e.target.value)} required />
                   </div>
                   <div className="mb-3">
-                    <label className="form-label fw-semibold">Price (RFW)</label>
-                    <input
-                      type="number"
-                      className="form-control"
-                      value={price}
-                      onChange={(e) => setPrice(Number(e.target.value))}
-                      required
-                      min={0}
-                    />
+                    <label className="form-label">Price (RFW)</label>
+                    <input type="number" className="form-control" step="0.01" value={price} onChange={e => setPrice(e.target.value)} required />
                   </div>
-                  <div className="form-check form-switch mb-2">
-                    <input
-                      className="form-check-input"
-                      type="checkbox"
-                      id="isActiveSwitch"
-                      checked={isActive}
-                      onChange={(e) => setIsActive(e.target.checked)}
-                    />
-                    <label className="form-check-label" htmlFor="isActiveSwitch">
-                      Active for Checkout
-                    </label>
+                  <div className="mb-3 form-check">
+                    <input id="methodActiveChk" type="checkbox" className="form-check-input" checked={isActive} onChange={e => setIsActive(e.target.checked)} />
+                    <label htmlFor="methodActiveChk" className="form-check-label">Active</label>
                   </div>
                 </div>
-                <div className="modal-footer border-top" style={{ borderColor: 'var(--border)' }}>
-                  <button type="button" className="btn btn-secondary" onClick={() => setModalOpen(false)}>
-                    Cancel
-                  </button>
-                  <button type="submit" className="btn btn-primary" style={{ background: 'var(--primary)', borderColor: 'var(--primary)' }}>
-                    Save Method
-                  </button>
+                <div className="modal-footer border-0">
+                  <button type="button" className="btn btn-secondary" onClick={() => setShowModal(false)}>Cancel</button>
+                  <button type="submit" className="btn btn-primary" disabled={saving}>{saving ? 'Saving...' : 'Save'}</button>
                 </div>
               </form>
             </div>

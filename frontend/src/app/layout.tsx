@@ -55,18 +55,18 @@ export default function RootLayout({
               '@graph': [
                 {
                   '@type': 'WebSite',
-                  name: 'Zora Online Shopping',
-                  url: 'https://zora.rw/',
+                  name: 'Zora Shop Rwanda',
+                  url: 'https://zorashoprw.com/',
                   potentialAction: {
                     '@type': 'SearchAction',
-                    target: 'https://zora.rw/shop?search={search_term_string}',
+                    target: 'https://zorashoprw.com/shop?search={search_term_string}',
                     'query-input': 'required name=search_term_string'
                   }
                 },
                 {
                   '@type': 'LocalBusiness',
-                  name: 'Zora Online Shopping Rwanda',
-                  image: 'https://zora.rw/uploads/logo.png',
+                  name: 'Zora Shop Rwanda',
+                  image: 'https://zorashoprw.com/uploads/logo.png',
                   address: {
                     '@type': 'PostalAddress',
                     streetAddress: 'Kigali City',
@@ -74,7 +74,7 @@ export default function RootLayout({
                     addressCountry: 'RW'
                   },
                   telephone: '+250785242513',
-                  url: 'https://zora.rw/'
+                  url: 'https://zorashoprw.com/'
                 }
               ]
             })

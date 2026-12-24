@@ -1,5 +1,6 @@
 import { Router, Request, Response } from 'express';
 import { getCategories, saveCategory, deleteCategory } from '../db/db';
+import { getSessionUser } from '../utils/sessions';
 
 const router = Router();
 
@@ -17,6 +18,10 @@ router.get('/', async (req: Request, res: Response) => {
 // POST /api/categories
 router.post('/', async (req: Request, res: Response) => {
   try {
+    const user = await getSessionUser(req);
+    if (!user || !['admin', 'store_manager', 'data_entry'].includes(user.role)) {
+      return res.status(user ? 403 : 401).json({ status: 'error', message: 'You are not allowed to manage categories.' });
+    }
     const body = req.body;
     if (!body.name) {
       return res.status(400).json({ status: 'error', message: 'Category name is required' });
@@ -31,6 +36,10 @@ router.post('/', async (req: Request, res: Response) => {
 // DELETE /api/categories
 router.delete('/', async (req: Request, res: Response) => {
   try {
+    const user = await getSessionUser(req);
+    if (!user || !['admin', 'store_manager', 'data_entry'].includes(user.role)) {
+      return res.status(user ? 403 : 401).json({ status: 'error', message: 'You are not allowed to manage categories.' });
+    }
     const id = req.query.id as string | undefined;
     if (!id) {
       return res.status(400).json({ status: 'error', message: 'Category ID is required' });

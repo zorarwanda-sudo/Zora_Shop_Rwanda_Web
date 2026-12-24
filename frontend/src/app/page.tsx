@@ -6,6 +6,7 @@ import { Header } from '@/components/layout/Header';
 import { Footer } from '@/components/layout/Footer';
 import { ProductCard } from '@/components/product/ProductCard';
 import { SupportChatWidget } from '@/components/chat/SupportChatWidget';
+import { useLanguage } from '@/context/LanguageContext';
 import { Product, Category, StoreSettings } from '@/types';
 import { SEED_CATEGORIES, SEED_PRODUCTS, SEED_SETTINGS } from '@/lib/data/seed';
 
@@ -14,6 +15,7 @@ function uploadUrl(image: string) {
 }
 
 export default function HomePage() {
+  const { lang, t } = useLanguage();
   const [categories, setCategories] = useState<Category[]>(SEED_CATEGORIES);
   const [newArrivals, setNewArrivals] = useState<Product[]>(
     [...SEED_PRODUCTS]
@@ -28,10 +30,15 @@ export default function HomePage() {
   const [loadingMore, setLoadingMore] = useState(false);
   const [loadMoreError, setLoadMoreError] = useState(false);
   const [settings, setSettings] = useState<StoreSettings | null>(SEED_SETTINGS);
-  const newArrivalsTrack = useRef<HTMLDivElement>(null);
+  const [navigationError, setNavigationError] = useState('');
   const categoriesTrack = useRef<HTMLDivElement>(null);
 
   const LIMIT = 10;
+
+  useEffect(() => {
+    const error = new URLSearchParams(window.location.search).get('error');
+    if (error) setNavigationError(error);
+  }, []);
 
   useEffect(() => {
     let isMounted = true;
@@ -39,8 +46,8 @@ export default function HomePage() {
     // Concurrent parallel fetch with server-side in-memory caching for sub-50ms data load
     Promise.all([
       fetch('/api/categories').then(r => r.json()).catch(() => null),
-      fetch('/api/products?limit=15&sort=newest').then(r => r.json()).catch(() => null),
-      fetch(`/api/products?limit=${LIMIT}&offset=0`).then(r => r.json()).catch(() => null),
+      fetch('/api/products?limit=15&sort=newest&availableOnly=true').then(r => r.json()).catch(() => null),
+      fetch(`/api/products?limit=${LIMIT}&offset=0&sort=id_asc&availableOnly=true`).then(r => r.json()).catch(() => null),
       fetch('/api/admin/settings').then(r => r.json()).catch(() => null)
     ]).then(([catData, newData, allData, setData]) => {
       if (!isMounted) return;
@@ -71,7 +78,7 @@ export default function HomePage() {
     setLoadingMore(true);
     setLoadMoreError(false);
     try {
-      const res = await fetch(`/api/products?limit=${LIMIT}&offset=${offset}`);
+      const res = await fetch(`/api/products?limit=${LIMIT}&offset=${offset}&sort=id_asc&availableOnly=true`);
       if (!res.ok) throw new Error(`Product request failed with status ${res.status}`);
       const data = await res.json();
       if (data?.status !== 'success' || !Array.isArray(data.products)) {
@@ -101,24 +108,54 @@ export default function HomePage() {
   return (
     <>
       <Header />
-
-      {/* ===== HERO SECTION (MATCHING 57fa2c9 EXACTLY) ===== */}
+      {navigationError && (
+        <div className="container mt-3">
+          <div className="alert alert-danger mb-0" role="alert">{navigationError}</div>
+        </div>
+      )}
+      {/* ===== HERO SECTION (MATCHING LEGACY-PHP-NEW) ===== */}
       <div className="container home-hero-container my-1 my-md-2">
-        <section className="hero shadow-sm">
+        <section
+          className={`hero shadow-sm${
+            settings?.hero_holiday_enabled === '1' || settings?.hero_holiday_enabled === 'true'
+              ? ` hero-holiday hero-holiday-${settings?.footer_holiday_style || 'christmas'}`
+              : ''
+          }`}
+        >
           <div className="hero-grid-lines"></div>
+          {(settings?.hero_holiday_enabled === '1' || settings?.hero_holiday_enabled === 'true') && (
+            <div className="hero-holiday-fx" aria-hidden="true">
+              {[8, 22, 37, 54, 68, 81, 92].map((left, i) => (
+                <span
+                  key={left}
+                  className="footer-flake"
+                  style={{
+                    left: `${left}%`,
+                    ['--flake-dur' as any]: `${9 + (i % 4) * 1.4}s`,
+                    ['--flake-delay' as any]: `-${i * 1.3}s`,
+                    ['--flake-size' as any]: `${11 + (i % 3) * 2}px`,
+                    ['--flake-op' as any]: 0.38,
+                    ['--flake-sway' as any]: `${i % 2 === 0 ? 12 : -12}px`,
+                  }}
+                >
+                  {settings?.footer_holiday_style === 'new_year' ? '✦' : '❄'}
+                </span>
+              ))}
+            </div>
+          )}
           <div className="container-fluid px-4 px-md-5 py-3">
             <div className="row align-items-center justify-content-between g-3">
               <div className="col-lg-6 hero-content text-start">
                 <h1
-                  className="hero-title mb-2 text-start"
+                  className="hero-title mb-4 text-start"
                   style={{
-                    fontSize: 'clamp(1.35rem, 2.3vw, 1.75rem)',
+                    fontSize: 'clamp(1.75rem, 2.5vw, 2.25rem)',
                     fontWeight: 800,
                     color: '#ffffff',
-                    lineHeight: 1.15
+                    lineHeight: 1.12
                   }}
                 >
-                  Welcome to<br />
+                  {t('welcome_to')}<br />
                   <span
                     style={{
                       fontStyle: 'italic',
@@ -130,12 +167,12 @@ export default function HomePage() {
                     Zora Online Shopping
                   </span>
                 </h1>
-                <div className="hero-buttons-wrap d-flex align-items-center justify-content-start gap-2 flex-wrap mt-3 pt-1">
+                <div className="hero-buttons-wrap d-flex align-items-center justify-content-start gap-2 flex-wrap mt-0 pt-0">
                   <Link href="/shop" className="btn-hero text-decoration-none">
-                    Shop Now <i className="fas fa-arrow-right ms-1"></i>
+                    {t('shop_now')} <i className="fas fa-arrow-right ms-1"></i>
                   </Link>
                   <a href="#categories" className="btn-hero-outline text-decoration-none">
-                    Browse Categories
+                    {t('browse_categories')}
                   </a>
                 </div>
               </div>
@@ -151,7 +188,7 @@ export default function HomePage() {
                                 <img
                                   src={`/uploads/${c.image}`}
                                   className="hero-cat-img"
-                                  alt={c.name}
+                                  alt={lang === 'rw' ? c.name_rw || c.name : c.name_en || c.name}
                                   onError={e => {
                                     (e.currentTarget as HTMLImageElement).style.display = 'none';
                                   }}
@@ -163,7 +200,7 @@ export default function HomePage() {
                                 <i className={c.icon || 'fas fa-layer-group'}></i>
                               </div>
                             )}
-                            <div className="name">{c.name}</div>
+                            <div className="name">                            {lang === 'rw' ? c.name_rw || c.name : c.name_en || c.name}</div>
                           </div>
                         </Link>
                       ))}
@@ -176,28 +213,60 @@ export default function HomePage() {
         </section>
       </div>
 
+      {/* ===== TRUST BADGES / PERKS (MATCHING LEGACY-PHP-NEW) ===== */}
+      <section className="py-3 zora-trust-section" style={{ background: 'var(--bg)' }}>
+        <div className="container px-1 px-md-2">
+          <div className="row g-2 g-md-3">
+            {[
+              {
+                icon: settings?.trust_badge_1_icon || 'fas fa-shipping-fast',
+                title: lang === 'rw' ? (settings?.trust_badge_1_title_rw || settings?.perk_delivery_rw || 'Kugeza ku muryango vuba') : (settings?.trust_badge_1_title || settings?.perk_delivery_en || 'Fast Delivery'),
+                subtitle: lang === 'rw' ? (settings?.trust_badge_1_subtitle_rw || 'Muri Kigali no mu Rwanda') : (settings?.trust_badge_1_subtitle || 'Across Kigali & Rwanda'),
+              },
+              {
+                icon: settings?.trust_badge_2_icon || 'fas fa-shield-alt',
+                title: lang === 'rw' ? (settings?.trust_badge_2_title_rw || settings?.perk_quality_rw || 'Ibicuruzwa byizewe') : (settings?.trust_badge_2_title || settings?.perk_quality_en || 'Quality Assured'),
+                subtitle: lang === 'rw' ? (settings?.trust_badge_2_subtitle_rw || '100% umwimerere') : (settings?.trust_badge_2_subtitle || '100% checked items'),
+              },
+              {
+                icon: settings?.trust_badge_3_icon || 'fas fa-undo-alt',
+                title: lang === 'rw' ? (settings?.trust_badge_3_title_rw || settings?.perk_return_rw || 'Kugarura byoroshye') : (settings?.trust_badge_3_title || settings?.perk_return_en || 'Easy Returns'),
+                subtitle: lang === 'rw' ? (settings?.trust_badge_3_subtitle_rw || 'Mu buryo bworoshye') : (settings?.trust_badge_3_subtitle || 'Hassle-free returns'),
+              },
+              {
+                icon: settings?.trust_badge_4_icon || 'fas fa-lock',
+                title: lang === 'rw' ? (settings?.trust_badge_4_title_rw || settings?.perk_payment_rw || 'Kwishyura neza') : (settings?.trust_badge_4_title || settings?.perk_payment_en || 'Secure Payment'),
+                subtitle: lang === 'rw' ? (settings?.trust_badge_4_subtitle_rw || 'MoMo, Airtel & Cash') : (settings?.trust_badge_4_subtitle || 'MoMo, Airtel & Cash'),
+              },
+            ].map((badge, idx) => (
+              <div key={idx} className="col-6 col-md-3">
+                <div className="zora-trust-card h-100">
+                  <div className="zora-trust-icon">
+                    <i className={badge.icon} aria-hidden="true"></i>
+                  </div>
+                  <div className="min-w-0">
+                    <div className="fw-bold small text-truncate" style={{ color: 'var(--text)' }}>{badge.title}</div>
+                    <div className="text-muted text-truncate" style={{ fontSize: '0.72rem' }}>{badge.subtitle}</div>
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      </section>
+
       {/* ===== NEW ARRIVALS ===== */}
       <section className="py-5 home-arrivals" style={{ background: 'var(--bg2)' }}>
         <div className="container px-1 px-md-2">
-          <div className="d-flex justify-content-between align-items-end mb-4">
+          <div className="d-flex justify-content-between align-items-end mb-4 flex-wrap gap-2">
             <div>
-              <div className="section-eyebrow">Latest</div>
-              <h2 className="section-title mb-0">New Arrivals</h2>
-            </div>
-            <div className="new-arrivals-controls">
-              <button
-                type="button"
-                className="new-arrivals-scroll-button"
-                onClick={() => newArrivalsTrack.current?.scrollBy({ left: 320, behavior: 'smooth' })}
-                aria-label="Scroll new arrivals right"
-              >
-                <i className="fas fa-chevron-right" aria-hidden="true"></i>
-              </button>
+              <div className="section-eyebrow">{t('latest')}</div>
+              <h2 className="section-title mb-0">{t('new_arrivals')}</h2>
             </div>
           </div>
-          <div className="new-arrivals-track" ref={newArrivalsTrack} aria-label="New arrivals">
+          <div className="row g-3" aria-label="New arrivals">
             {newArrivals.map(p => (
-              <div key={p.id} className="new-arrival-item">
+              <div key={p.id} className="col-6 col-sm-4 col-md-3 col-xl-custom-5">
                 <ProductCard
                   product={p}
                   storeOrderStatus={settings?.store_order_status}
@@ -212,25 +281,18 @@ export default function HomePage() {
       {/* ===== CATEGORIES ===== */}
       <section className="py-5" id="categories" style={{ background: 'var(--bg2)' }}>
         <div className="container px-1 px-md-2">
-          <div className="d-flex justify-content-between align-items-end mb-4">
+          <div className="text-center mb-4">
             <div>
-              <div className="section-eyebrow">What We Offer</div>
-              <h2 className="section-title mb-0">Shop by Category</h2>
+              <div className="section-eyebrow">{t('what_we_offer')}</div>
+              <h2 className="section-title mb-0">{t('shop_by_category')}</h2>
             </div>
-            <button
-              type="button"
-              className="new-arrivals-scroll-button"
-              onClick={() => categoriesTrack.current?.scrollBy({ left: 320, behavior: 'smooth' })}
-              aria-label="Scroll categories right"
-            >
-              <i className="fas fa-chevron-right" aria-hidden="true"></i>
-            </button>
+            <div className="divider mx-auto mt-3"></div>
           </div>
-          <div className="categories-scroll-container mt-2" ref={categoriesTrack} aria-label="Shop by category">
-            {categories.map(c => {
-              const productImage = [...newArrivals, ...allProducts]
-                .find(product => product.category_id === c.id && product.image && product.image !== 'default_product.jpg')?.image;
-              const categoryImage = c.image?.trim() || productImage;
+          <div className="categories-carousel-wrapper position-relative">
+            <div className="categories-scroll-container mt-2" ref={categoriesTrack} aria-label="Shop by category">
+            {categories.filter(category => !category.parent_id).map(c => {
+              const categoryImage = c.image?.trim();
+              const categoryName = lang === 'rw' ? c.name_rw || c.name : c.name_en || c.name;
               return (
                 <Link key={c.id} href={`/shop?category=${c.id}`} className="text-decoration-none flex-shrink-0">
                   <div className="cat-card-small">
@@ -241,24 +303,19 @@ export default function HomePage() {
                       <img
                         src={uploadUrl(categoryImage)}
                         className="cat-image"
-                        alt={c.name}
+                        alt={categoryName}
                         loading="lazy"
                         onError={event => {
-                          const image = event.currentTarget;
-                          if (productImage && categoryImage !== productImage && !image.dataset.fallbackTried) {
-                            image.dataset.fallbackTried = 'true';
-                            image.src = uploadUrl(productImage);
-                          } else {
-                            image.style.display = 'none';
-                          }
+                          event.currentTarget.style.display = 'none';
                         }}
                       />
                     )}
-                    <div className="cat-name">{c.name}</div>
+                    <div className="cat-name">{categoryName}</div>
                   </div>
                 </Link>
               );
             })}
+            </div>
           </div>
         </div>
       </section>
@@ -267,8 +324,8 @@ export default function HomePage() {
       <section className="py-5">
         <div className="container px-1 px-md-2">
           <div className="text-center mb-5">
-            <div className="section-eyebrow">Explore</div>
-            <h2 className="section-title">All Products</h2>
+            <div className="section-eyebrow">{t('explore')}</div>
+            <h2 className="section-title">{t('all_products')}</h2>
             <div className="divider mx-auto mt-3"></div>
           </div>
           <div className="row g-3" id="allProductsGrid">
@@ -282,7 +339,7 @@ export default function HomePage() {
               </div>
             ))}
           </div>
-          {hasMore && (
+          {allProducts.length > 0 && (
             <div className="text-center mt-5" id="loadMoreWrap">
               {loadMoreError && (
                 <p className="text-danger mb-3" role="alert">
@@ -293,26 +350,22 @@ export default function HomePage() {
                 type="button"
                 id="loadMoreProductsBtn"
                 onClick={handleLoadMore}
-                disabled={loadingMore}
+                disabled={loadingMore || !hasMore}
                 className="btn-hero text-decoration-none px-5 py-3 border-0"
                 style={{
-                  cursor: 'pointer',
+                  cursor: loadingMore || !hasMore ? 'default' : 'pointer',
                   display: 'inline-flex',
                   alignItems: 'center',
                   justifyContent: 'center',
-                  gap: '8px'
+                  gap: '8px',
+                  opacity: hasMore ? 1 : 0.6
                 }}
               >
-                <span className="btn-text">{loadingMore ? 'Loading...' : loadMoreError ? 'Try Again' : 'Load More Products'}</span>
+                <span className="btn-text">
+                  {loadingMore ? 'Loading...' : loadMoreError ? 'Try Again' : hasMore ? t('load_more_products') : 'No More Products'}
+                </span>
                 {loadingMore && <span className="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span>}
               </button>
-            </div>
-          )}
-          {!hasMore && allProducts.length > 0 && (
-            <div className="text-center mt-4">
-              <p className="text-muted fw-bold">
-                <i className="fas fa-check-circle text-success me-1"></i> All products loaded
-              </p>
             </div>
           )}
         </div>

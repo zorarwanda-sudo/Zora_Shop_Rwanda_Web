@@ -110,17 +110,10 @@ function ProductColorsContent() {
   };
 
   return (
-    <div className="admin-page-container">
-      <div className="mb-4">
-        <h2 className="admin-page-title m-0 fw-bold" style={{ color: 'var(--primary)', fontFamily: "'Playfair Display', serif" }}>
-          <i className="fas fa-palette me-2 text-primary"></i>Product Colors &amp; Gallery Images
-        </h2>
-        <small className="text-muted">Manage color variants, gallery photos, sizes, prices, stock, and primary product image.</small>
-      </div>
-
-      <div className="dashboard-card p-3 mb-4">
-        <label className="form-label small fw-semibold">Select Product</label>
-        <select className="form-select" value={selectedId} onChange={e => setSelectedId(e.target.value)}>
+    <div>
+      <div className="admin-card p-3 mb-3">
+        <label className="form-label small fw-semibold mb-1">Select Product</label>
+        <select className="form-select form-select-sm" value={selectedId} onChange={e => setSelectedId(e.target.value)}>
           {products.map(p => (
             <option key={p.id} value={p.id}>#{p.id} — {p.name}</option>
           ))}
@@ -130,7 +123,7 @@ function ProductColorsContent() {
       {selectedId && (
         <div className="row g-4">
           <div className="col-lg-4">
-            <div className="dashboard-card p-4">
+            <div className="admin-card p-3 p-md-4">
               <h5 className="fw-bold mb-3">Add Color / Gallery Image</h5>
               <form onSubmit={handleAdd}>
                 <div className="mb-2">
@@ -170,7 +163,7 @@ function ProductColorsContent() {
           </div>
 
           <div className="col-lg-8">
-            <div className="dashboard-card p-4">
+            <div className="admin-card p-3 p-md-4">
               <h5 className="fw-bold mb-3">Existing Images &amp; Variants ({colors.length})</h5>
               {loading ? (
                 <div className="text-center py-4"><div className="spinner-border text-primary" /></div>

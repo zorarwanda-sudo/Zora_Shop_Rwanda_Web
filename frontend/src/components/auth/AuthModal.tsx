@@ -1,26 +1,67 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { useAuth } from '@/context/AuthContext';
+import { useLanguage } from '@/context/LanguageContext';
 
 interface AuthModalProps {
   isOpen: boolean;
   onClose: () => void;
+  initialTab?: 'login' | 'register' | 'forgot';
 }
 
-export function AuthModal({ isOpen, onClose }: AuthModalProps) {
+const STRONG_PASSWORD = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[\W_]).{8,}$/;
+
+export function AuthModal({ isOpen, onClose, initialTab = 'login' }: AuthModalProps) {
+  const router = useRouter();
   const { loginWithServer, registerWithServer } = useAuth();
-  const [activeTab, setActiveTab] = useState<'login' | 'register'>('login');
+  const { t } = useLanguage();
+  const [activeTab, setActiveTab] = useState<'login' | 'register' | 'forgot'>(initialTab);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [showPassword, setShowPassword] = useState(false);
+  const [confirmPassword, setConfirmPassword] = useState('');
   const [firstName, setFirstName] = useState('');
   const [lastName, setLastName] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [error, setError] = useState('');
+  const [successMsg, setSuccessMsg] = useState('');
+  const [resetToken, setResetToken] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
+  useEffect(() => {
+    if (isOpen) {
+      setActiveTab(initialTab);
+      setError('');
+      setSuccessMsg('');
+      setResetToken('');
+    }
+  }, [initialTab, isOpen]);
+
   if (!isOpen) return null;
+
+  const switchTab = (tab: 'login' | 'register' | 'forgot') => {
+    setError('');
+    setSuccessMsg('');
+    setResetToken('');
+    setActiveTab(tab);
+  };
+
+  const title =
+    activeTab === 'register'
+      ? t('create_account')
+      : activeTab === 'forgot'
+      ? 'Forgot Password'
+      : t('welcome_back');
+
+  const desc =
+    activeTab === 'register'
+      ? 'Join us today for exclusive offers and faster checkout.'
+      : activeTab === 'forgot'
+      ? 'Enter your email address and we will send you a link to reset your password.'
+      : t('sign_in_desc');
 
   const handleSignIn = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -33,11 +74,27 @@ export function AuthModal({ isOpen, onClose }: AuthModalProps) {
       return;
     }
     onClose();
+    const role = result.user?.role;
+    if (role === 'admin' || role === 'store_manager') {
+      router.push('/admin');
+    } else if (role === 'data_entry') {
+      router.push('/admin/products');
+    } else if (role === 'rider') {
+      router.push('/rider');
+    }
   };
 
   const handleRegister = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
+    if (password !== confirmPassword) {
+      setError('Passwords do not match.');
+      return;
+    }
+    if (!STRONG_PASSWORD.test(password)) {
+      setError('Password must be at least 8 characters and include an uppercase letter, a number, and a symbol.');
+      return;
+    }
     setSubmitting(true);
     const result = await registerWithServer(firstName, lastName, email, password);
     setSubmitting(false);
@@ -46,6 +103,31 @@ export function AuthModal({ isOpen, onClose }: AuthModalProps) {
       return;
     }
     onClose();
+  };
+
+  const handleForgot = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError('');
+    setSuccessMsg('');
+    setResetToken('');
+    setSubmitting(true);
+    try {
+      const response = await fetch('/api/auth/forgot-password', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: email.trim() }),
+      });
+      const data = await response.json();
+      if (!response.ok || data.status !== 'success') {
+        throw new Error(data.message || 'Unable to process your request.');
+      }
+      setSuccessMsg(data.message);
+      if (data.reset_token) setResetToken(data.reset_token);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to process your request.');
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -60,52 +142,61 @@ export function AuthModal({ isOpen, onClose }: AuthModalProps) {
         <button
           onClick={onClose}
           type="button"
-          style={{
-            position: 'absolute',
-            top: '1rem',
-            right: '1rem',
-            background: 'none',
-            border: 'none',
-            color: 'var(--text3)',
-            fontSize: '1.1rem',
-            cursor: 'pointer'
-          }}
+          className="auth-modal-close"
           aria-label="Close"
         >
           <i className="fas fa-times"></i>
         </button>
 
-        <div className="modal-title">Welcome Back</div>
-        <p className="text-sm text-muted-custom mb-3" style={{ fontSize: '0.85rem' }}>
-          Sign in to your account or create a new one.
+        <div className="modal-title" id="authModalTitle">{title}</div>
+        <p className="text-sm text-muted-custom mb-3" id="authModalDesc" style={{ fontSize: '0.85rem' }}>
+          {desc}
         </p>
 
-        <div className="modal-tabs">
+        {successMsg && (
+          <div className="php-auth-alert php-auth-alert-success mb-3" role="status">
+            <i className="fas fa-check-circle me-1" aria-hidden="true"></i> {successMsg}
+            {resetToken && (
+              <div className="mt-2 pt-2 border-top">
+                <Link
+                  href={`/reset-password?token=${encodeURIComponent(resetToken)}`}
+                  className="fw-bold"
+                  onClick={onClose}
+                >
+                  Continue to reset password &rarr;
+                </Link>
+              </div>
+            )}
+          </div>
+        )}
+        {error && (
+          <div className="php-auth-alert php-auth-alert-danger mb-3" role="alert">
+            <i className="fas fa-exclamation-circle me-1" aria-hidden="true"></i> {error}
+          </div>
+        )}
+
+        <div className="modal-tabs" id="modalTabButtons">
           <button
             type="button"
             className={`modal-tab-btn ${activeTab === 'login' ? 'active' : ''}`}
-            onClick={() => {
-              setError('');
-              setActiveTab('login');
-            }}
+            id="tabBtnLogin"
+            onClick={() => switchTab('login')}
           >
-            Login
+            {t('login')}
           </button>
           <button
             type="button"
             className={`modal-tab-btn ${activeTab === 'register' ? 'active' : ''}`}
-            onClick={() => {
-              setError('');
-              setActiveTab('register');
-            }}
+            id="tabBtnRegister"
+            onClick={() => switchTab('register')}
           >
-            Register
+            {t('register')}
           </button>
         </div>
 
-        {activeTab === 'login' ? (
+        {activeTab === 'login' && (
           <div className="modal-tab-panel active" id="loginPanel">
-            <form onSubmit={handleSignIn}>
+            <form id="loginForm" onSubmit={handleSignIn}>
               <label className="form-label-custom">Email Address</label>
               <input
                 className="form-input mb-3"
@@ -113,29 +204,50 @@ export function AuthModal({ isOpen, onClose }: AuthModalProps) {
                 value={email}
                 onChange={e => setEmail(e.target.value)}
                 placeholder="name@zora-shopping.com"
+                autoComplete="email"
                 required
               />
-              <div className="d-flex justify-content-between align-items-center">
-                <label className="form-label-custom">Password</label>
-                <Link href="/forgot-password" className="auth-forgot-link">Forgot password?</Link>
+              <div className="d-flex justify-content-between align-items-center mb-1">
+                <label className="form-label-custom mb-0">{t('password')}</label>
+                <button
+                  type="button"
+                  onClick={() => switchTab('forgot')}
+                  className="auth-forgot-link border-0 bg-transparent p-0 mb-0"
+                >
+                  Forgot password?
+                </button>
               </div>
-              <input
-                className="form-input"
-                type="password"
-                value={password}
-                onChange={e => setPassword(e.target.value)}
-                placeholder="••••••••"
-                minLength={8}
-                required
-              />
-              <button type="submit" className="btn-primary-full" disabled={submitting}>
-                {submitting ? 'Signing in...' : 'Sign In'}
+              <div className="auth-password-wrap">
+                <input
+                  className="form-input"
+                  type={showPassword ? 'text' : 'password'}
+                  value={password}
+                  onChange={e => setPassword(e.target.value)}
+                  placeholder="••••••••"
+                  autoComplete="current-password"
+                  minLength={8}
+                  required
+                />
+                <button
+                  type="button"
+                  className="auth-password-toggle"
+                  onClick={() => setShowPassword(value => !value)}
+                  aria-label={showPassword ? 'Hide password' : 'Show password'}
+                  title={showPassword ? 'Hide password' : 'Show password'}
+                >
+                  <i className={`fas ${showPassword ? 'fa-eye-slash' : 'fa-eye'}`} aria-hidden="true"></i>
+                </button>
+              </div>
+              <button type="submit" className="btn-primary-full mt-3" disabled={submitting}>
+                {submitting ? 'Signing in...' : t('login')}
               </button>
             </form>
           </div>
-        ) : (
+        )}
+
+        {activeTab === 'register' && (
           <div className="modal-tab-panel active" id="registerPanel">
-            <form onSubmit={handleRegister}>
+            <form id="registerForm" onSubmit={handleRegister}>
               <div className="row g-2">
                 <div className="col-6">
                   <label className="form-label-custom">First Name</label>
@@ -144,7 +256,7 @@ export function AuthModal({ isOpen, onClose }: AuthModalProps) {
                     type="text"
                     value={firstName}
                     onChange={e => setFirstName(e.target.value)}
-                    placeholder="John"
+                    placeholder="First Name"
                     required
                   />
                 </div>
@@ -155,7 +267,7 @@ export function AuthModal({ isOpen, onClose }: AuthModalProps) {
                     type="text"
                     value={lastName}
                     onChange={e => setLastName(e.target.value)}
-                    placeholder="Doe"
+                    placeholder="Last Name"
                     required
                   />
                 </div>
@@ -166,26 +278,89 @@ export function AuthModal({ isOpen, onClose }: AuthModalProps) {
                 type="email"
                 value={email}
                 onChange={e => setEmail(e.target.value)}
-                placeholder="you@example.com"
+                placeholder="name@zora-shopping.com"
+                autoComplete="email"
                 required
               />
-              <label className="form-label-custom">Password</label>
-              <input
-                className="form-input"
-                type="password"
-                value={password}
-                onChange={e => setPassword(e.target.value)}
-                placeholder="Min. 8 characters"
-                minLength={8}
-                required
-              />
+              <label className="form-label-custom">{t('password')}</label>
+              <div className="auth-password-wrap mb-2">
+                <input
+                  className="form-input"
+                  type={showPassword ? 'text' : 'password'}
+                  value={password}
+                  onChange={e => setPassword(e.target.value)}
+                  placeholder="8+ chars, uppercase, number, symbol"
+                  autoComplete="new-password"
+                  minLength={8}
+                  required
+                />
+                <button
+                  type="button"
+                  className="auth-password-toggle"
+                  onClick={() => setShowPassword(value => !value)}
+                  aria-label={showPassword ? 'Hide password' : 'Show password'}
+                  title={showPassword ? 'Hide password' : 'Show password'}
+                >
+                  <i className={`fas ${showPassword ? 'fa-eye-slash' : 'fa-eye'}`} aria-hidden="true"></i>
+                </button>
+              </div>
+              <label className="form-label-custom">{t('confirm_password')}</label>
+              <div className="auth-password-wrap">
+                <input
+                  className="form-input"
+                  type={showConfirmPassword ? 'text' : 'password'}
+                  value={confirmPassword}
+                  onChange={e => setConfirmPassword(e.target.value)}
+                  placeholder={t('confirm_password')}
+                  autoComplete="new-password"
+                  required
+                />
+                <button
+                  type="button"
+                  className="auth-password-toggle"
+                  onClick={() => setShowConfirmPassword(value => !value)}
+                  aria-label={showConfirmPassword ? 'Hide password' : 'Show password'}
+                  title={showConfirmPassword ? 'Hide password' : 'Show password'}
+                >
+                  <i className={`fas ${showConfirmPassword ? 'fa-eye-slash' : 'fa-eye'}`} aria-hidden="true"></i>
+                </button>
+              </div>
               <button type="submit" className="btn-primary-full mt-3" disabled={submitting}>
-              {submitting ? 'Creating account...' : 'Create Account'}
+                {submitting ? 'Creating account...' : t('create_account')}
               </button>
             </form>
           </div>
         )}
-        {error && <div className="alert alert-danger mt-3 mb-0 py-2 small" role="alert">{error}</div>}
+
+        {activeTab === 'forgot' && (
+          <div className="modal-tab-panel active" id="forgotPanel">
+            <form id="forgotForm" onSubmit={handleForgot}>
+              <label className="form-label-custom">Email Address</label>
+              <input
+                className="form-input mb-3"
+                type="email"
+                value={email}
+                onChange={e => setEmail(e.target.value)}
+                placeholder="name@zora-shopping.com"
+                autoComplete="email"
+                required
+                autoFocus
+              />
+              <button type="submit" className="btn-primary-full mt-2" disabled={submitting}>
+                {submitting ? 'Sending...' : 'Send Reset Link'}
+              </button>
+              <div className="text-center mt-3">
+                <button
+                  type="button"
+                  onClick={() => switchTab('login')}
+                  className="border-0 bg-transparent p-0 auth-back-link"
+                >
+                  <i className="fas fa-arrow-left me-1"></i> Back to Login
+                </button>
+              </div>
+            </form>
+          </div>
+        )}
       </div>
     </div>
   );

@@ -50,6 +50,8 @@ export interface Product {
   category_id: number | null;
   category_ids?: number[];
   cat_name?: string;
+  cat_name_en?: string;
+  cat_name_rw?: string;
   category_name?: string;
   name: string;
   brand?: string;
@@ -106,6 +108,7 @@ export interface OrderItem {
   image: string;
   color?: string;
   size?: string;
+  variant_name?: string | null;
   quantity: number;
   price: number;
 }
@@ -130,6 +133,7 @@ export interface Order {
   shipping_gate?: string;
   shipping_address: string;
   shipping_method: string;
+  delivery_method_id?: number;
   shipping_fee: number;
   payment_method: 'mtn_momo' | 'airtel_money' | 'cash_on_delivery' | string;
   payment_status: 'Paid' | 'Pending' | 'Failed';

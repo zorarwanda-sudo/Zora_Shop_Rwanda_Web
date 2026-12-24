@@ -35,8 +35,10 @@ import {
   pgGetOrderByNumber,
   pgCreateOrder,
   pgUpdateOrderStatus,
+  pgSubmitOrderForDeliveryApproval,
   pgAssignOrderRider,
   pgSoftDeleteOrder,
+  pgRemoveOrderFromUserHistory,
   pgRestoreOrder,
   pgPermanentDeleteOrder,
   pgEmptyTrash,
@@ -133,6 +135,7 @@ function saveDb(data: DatabaseSchema) {
 
 export async function getProducts(options?: {
   categoryId?: number;
+  categoryIds?: number[];
   search?: string;
   isFeatured?: boolean;
   isNew?: boolean;
@@ -140,6 +143,7 @@ export async function getProducts(options?: {
   offset?: number;
   sort?: string;
   status?: 'active' | 'draft' | 'all';
+  availableOnly?: boolean;
 }): Promise<{ products: Product[]; total: number }> {
   const cacheKey = `products:${JSON.stringify(options || {})}`;
   return withCache(cacheKey, 60, async () => {
@@ -159,8 +163,19 @@ export async function getProducts(options?: {
       list = list.filter(product => (product.status ?? 'active') === status);
     }
 
+    if (options?.availableOnly) {
+      list = list.filter(product =>
+        product.stock > 0 || product.colors?.some(color => Number(color.stock || 0) > 0)
+      );
+    }
+
     if (options?.categoryId) {
       list = list.filter(p => p.category_id === Number(options.categoryId));
+    }
+
+    if (options?.categoryIds?.length) {
+      const ids = options.categoryIds.map(Number);
+      list = list.filter(p => ids.includes(Number(p.category_id)) || p.category_ids?.some(id => ids.includes(Number(id))));
     }
 
     if (options?.search) {
@@ -186,7 +201,11 @@ export async function getProducts(options?: {
     } else if (options?.sort === 'price_desc') {
       list.sort((a, b) => (b.discount_price ?? b.price) - (a.discount_price ?? a.price));
     } else if (options?.sort === 'newest') {
-      list.sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
+      list.sort((a, b) =>
+        new Date(b.created_at).getTime() - new Date(a.created_at).getTime() || b.id - a.id
+      );
+    } else if (options?.sort === 'id_asc') {
+      list.sort((a, b) => a.id - b.id);
     }
 
     const total = list.length;
@@ -517,6 +536,21 @@ export async function updateOrderStatus(orderId: number, status: OrderStatus, no
   return db.orders[idx];
 }
 
+export async function submitOrderForDeliveryApproval(orderId: number, proofFilename?: string): Promise<Order | null> {
+  if (isDatabaseConfigured()) {
+    return await pgSubmitOrderForDeliveryApproval(orderId, proofFilename);
+  }
+
+  const db = ensureDb();
+  const order = db.orders.find(item => item.id === Number(orderId) && item.status === 'Shipped');
+  if (!order) return null;
+
+  order.status = 'Delivery Requested';
+  if (proofFilename) order.delivery_proof = proofFilename;
+  saveDb(db);
+  return order;
+}
+
 export async function assignOrderRider(orderId: number, riderId: number | null): Promise<Order | null> {
   if (isDatabaseConfigured()) {
     try {
@@ -559,6 +593,24 @@ export async function softDeleteOrder(orderId: number): Promise<boolean> {
     return true;
   }
   return false;
+}
+
+export async function removeOrderFromUserHistory(orderId: number, userId: number): Promise<boolean> {
+  if (isDatabaseConfigured()) {
+    return await pgRemoveOrderFromUserHistory(orderId, userId);
+  }
+
+  const db = ensureDb();
+  const order = db.orders.find(item =>
+    item.id === Number(orderId) &&
+    item.user_id === Number(userId) &&
+    ['Delivered', 'Cancelled'].includes(item.status)
+  );
+  if (!order) return false;
+
+  order.user_id = null;
+  saveDb(db);
+  return true;
 }
 
 export async function restoreOrder(orderId: number): Promise<boolean> {
@@ -708,10 +760,14 @@ export async function getCoupons(): Promise<Coupon[]> {
   return db.coupons;
 }
 
-export async function validateCoupon(code: string, subtotal: number): Promise<{ valid: boolean; discount: number; message: string }> {
+export async function validateCoupon(
+  code: string,
+  subtotal: number,
+  productSubtotals: Record<number, number> = {}
+): Promise<{ valid: boolean; discount: number; message: string }> {
   if (isDatabaseConfigured()) {
     try {
-      return await pgValidateCoupon(code, subtotal);
+      return await pgValidateCoupon(code, subtotal, productSubtotals);
     } catch (err) {
       throw err;
     }
@@ -728,15 +784,22 @@ export async function validateCoupon(code: string, subtotal: number): Promise<{ 
     return {
       valid: false,
       discount: 0,
-      message: `Minimum order of ${coupon.min_spend.toLocaleString()} RFW required for this code.`
+      message: `Minimum order of ${coupon.min_spend.toLocaleString()} RWF required for this code.`
     };
+  }
+
+  const eligibleSubtotal = coupon.product_id
+    ? Number(productSubtotals[coupon.product_id] || 0)
+    : subtotal;
+  if (eligibleSubtotal <= 0) {
+    return { valid: false, discount: 0, message: 'This coupon does not apply to products in your cart.' };
   }
 
   let discount = 0;
   if (coupon.discount_type === 'percentage') {
-    discount = Math.round((subtotal * coupon.discount_value) / 100);
+    discount = Math.round((eligibleSubtotal * coupon.discount_value) / 100);
   } else {
-    discount = coupon.discount_value;
+    discount = Math.min(eligibleSubtotal, coupon.discount_value);
   }
 
   return { valid: true, discount, message: 'Coupon applied successfully!' };

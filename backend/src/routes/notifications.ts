@@ -39,10 +39,23 @@ router.get('/', async (req: Request, res: Response) => {
       FROM user_notifications n
       LEFT JOIN user_notification_reads r
         ON r.notification_id = n.id AND r.user_id = $1
-      WHERE (n.user_id = $1 OR n.user_id IS NULL)
+      WHERE (n.link LIKE '/products/%' OR n.link LIKE 'product.php?id=%')
+        AND (n.user_id = $1 OR n.user_id IS NULL)
+        AND n.created_at >= CURRENT_TIMESTAMP - INTERVAL '3 days'
         AND (n.expires_at IS NULL OR n.expires_at > CURRENT_TIMESTAMP)
+        AND NOT EXISTS (
+          SELECT 1
+          FROM user_notifications newer
+          WHERE newer.link = n.link
+            AND (newer.user_id = $1 OR newer.user_id IS NULL)
+            AND (newer.expires_at IS NULL OR newer.expires_at > CURRENT_TIMESTAMP)
+            AND (
+              newer.created_at > n.created_at
+              OR (newer.created_at = n.created_at AND newer.id > n.id)
+            )
+        )
       ORDER BY n.created_at DESC
-      LIMIT 20
+      LIMIT 5
     `, [user.id]);
     return res.json({ status: 'success', notifications: result.rows });
   } catch (error) {

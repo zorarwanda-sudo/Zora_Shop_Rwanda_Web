@@ -45,7 +45,23 @@ export default function AddProductPage() {
 
   // Dynamic Variants
   const [variants, setVariants] = useState<VariantItem[]>([]);
+  const [duplicateMatches, setDuplicateMatches] = useState<Array<{ id: number; name: string; sku?: string; status?: string }>>([]);
   const [saving, setSaving] = useState(false);
+
+  const checkDuplicateName = async (productName: string) => {
+    const trimmed = productName.trim();
+    if (trimmed.length < 2) {
+      setDuplicateMatches([]);
+      return;
+    }
+    try {
+      const res = await fetch(`/api/products/check-duplicate?name=${encodeURIComponent(trimmed)}`);
+      const data = await res.json();
+      setDuplicateMatches(Array.isArray(data.matches) ? data.matches : []);
+    } catch {
+      // non-fatal
+    }
+  };
 
   useEffect(() => {
     fetch('/api/categories')
@@ -382,16 +398,9 @@ export default function AddProductPage() {
   return (
     <div className="pb-5">
       {/* HEADER */}
-      <div className="d-flex justify-content-between align-items-center mb-4 flex-wrap gap-2">
-        <h2
-          className="admin-page-title mb-0 fw-bold"
-          style={{ color: 'var(--primary)', fontFamily: 'Playfair Display, serif' }}
-        >
-          <i className="fas fa-plus-circle me-2" style={{ color: 'var(--accent)' }}></i>
-          Add New Product
-        </h2>
-        <Link href="/admin/products" className="btn btn-secondary shadow-sm px-3">
-          Cancel
+      <div className="d-flex justify-content-end align-items-center mb-2 gap-2">
+        <Link href="/admin/products" className="btn btn-sm btn-secondary">
+          <i className="fas fa-arrow-left me-1"></i> Back to Products
         </Link>
       </div>
 
@@ -413,8 +422,8 @@ export default function AddProductPage() {
                 <div
                   className="rounded-3 d-flex flex-column align-items-center justify-content-center p-3 text-center position-relative"
                   style={{
-                    border: isDragOver ? '2px dashed #fb7c00' : '2px dashed var(--border)',
-                    background: isDragOver ? 'rgba(251, 124, 0, 0.08)' : 'var(--bg2)',
+                    border: isDragOver ? '2px dashed #2563eb' : '2px dashed var(--border)',
+                    background: isDragOver ? 'rgba(37, 99, 235, 0.08)' : 'var(--bg2)',
                     minHeight: '230px',
                     cursor: 'pointer',
                     transition: 'all 0.2s ease',
@@ -473,7 +482,7 @@ export default function AddProductPage() {
                             height: '95px',
                             borderRadius: '10px',
                             overflow: 'hidden',
-                            border: idx === 0 ? '2px solid #fb7c00' : '1px solid var(--border)',
+                            border: idx === 0 ? '2px solid #2563eb' : '1px solid var(--border)',
                           }}
                         >
                           <img
@@ -518,7 +527,7 @@ export default function AddProductPage() {
                             height: '105px',
                             borderRadius: '10px',
                             overflow: 'hidden',
-                            border: '2px solid #fb7c00',
+                            border: '2px solid #2563eb',
                           }}
                         >
                           <img
@@ -585,14 +594,29 @@ export default function AddProductPage() {
                     placeholder="e.g. Nike Air Max"
                     value={name}
                     onChange={(e) => setName(e.target.value)}
+                    onBlur={(e) => void checkDuplicateName(e.target.value)}
                     required
                   />
+                  {duplicateMatches.length > 0 && (
+                    <div className="alert alert-warning py-2 px-3 small mt-2 mb-0" role="alert">
+                      <i className="fas fa-exclamation-triangle me-1"></i>
+                      <strong>Possible duplicate(s):</strong>{' '}
+                      {duplicateMatches.map((m, i) => (
+                        <span key={m.id}>
+                          {i > 0 ? ', ' : ''}
+                          <Link href={`/admin/products/${m.id}/edit`} className="fw-semibold text-decoration-underline">
+                            {m.name} (#{m.id})
+                          </Link>
+                        </span>
+                      ))}
+                    </div>
+                  )}
                 </div>
 
                 {/* Base Price */}
                 <div className="col-12 col-md-4">
                   <label className="form-label fw-semibold">
-                    Base Price (RFW) <span className="text-danger">*</span>
+                    Base Price (RWF) <span className="text-danger">*</span>
                   </label>
                   <div className="input-group">
                     <input
@@ -604,14 +628,14 @@ export default function AddProductPage() {
                       onChange={(e) => setPrice(e.target.value)}
                       required
                     />
-                    <span className="input-group-text bg-light small fw-bold text-muted">RFW</span>
+                    <span className="input-group-text bg-light small fw-bold text-muted">RWF</span>
                   </div>
                 </div>
 
                 {/* Discount Price */}
                 <div className="col-12 col-md-4">
                   <label className="form-label fw-semibold">
-                    Discount Price (RFW) <span className="text-muted small">(Optional)</span>
+                    Discount Price (RWF) <span className="text-muted small">(Optional)</span>
                   </label>
                   <div className="input-group">
                     <input
@@ -622,7 +646,7 @@ export default function AddProductPage() {
                       value={discountPrice}
                       onChange={(e) => setDiscountPrice(e.target.value)}
                     />
-                    <span className="input-group-text bg-light small fw-bold text-muted">RFW</span>
+                    <span className="input-group-text bg-light small fw-bold text-muted">RWF</span>
                   </div>
                 </div>
 
@@ -826,7 +850,7 @@ export default function AddProductPage() {
                           value={variant.price}
                           onChange={(e) => updateVariantField(variant.id, 'price', e.target.value)}
                         />
-                        <span className="input-group-text bg-light fw-bold text-muted small">RFW</span>
+                        <span className="input-group-text bg-light fw-bold text-muted small">RWF</span>
                       </div>
                     </div>
                   </div>
@@ -979,6 +1003,29 @@ export default function AddProductPage() {
               ))}
             </div>
           )}
+        </div>
+
+        {/* LIVE GOOGLE SEO PREVIEW */}
+        <div className="dashboard-card p-4 mt-4">
+          <div className="d-flex align-items-center justify-content-between mb-2">
+            <h5 className="fw-bold mb-0" style={{ color: 'var(--primary)' }}>
+              <i className="fab fa-google me-2 text-primary"></i>Search Engine (SEO) Preview
+            </h5>
+            <span className="badge bg-light text-muted border small">Live Preview</span>
+          </div>
+          <div className="p-3 rounded-3 border bg-white">
+            <div style={{ color: '#202124', fontSize: '0.78rem' }}>
+              zorashoprw.com &rsaquo; product &rsaquo; {name ? name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') : 'product-name'}
+            </div>
+            <div style={{ color: '#1a0dab', fontSize: '1.08rem', fontWeight: 500, marginTop: '2px' }}>
+              {name.trim() || 'Product Name'} | Zora Shop Rwanda
+            </div>
+            <div style={{ color: '#4d5156', fontSize: '0.84rem', marginTop: '2px', lineHeight: 1.45 }}>
+              {description.replace(/<[^>]+>/g, '').trim().slice(0, 155) ||
+                'Shop quality products at Zora Shop Rwanda with fast delivery across Kigali and Rwanda.'}
+              {price ? ` — ${Number(price).toLocaleString()} RWF.` : ''}
+            </div>
+          </div>
         </div>
 
         {/* SUBMIT BUTTON */}

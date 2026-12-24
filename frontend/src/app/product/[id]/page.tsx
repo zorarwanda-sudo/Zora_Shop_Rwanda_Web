@@ -11,14 +11,19 @@ import { useCart } from '@/context/CartContext';
 import { useWishlist } from '@/context/WishlistContext';
 import { useLanguage } from '@/context/LanguageContext';
 import { useAuth } from '@/context/AuthContext';
+import { useStoreSettings } from '@/hooks/useStoreSettings';
+import Swal from 'sweetalert2';
+import { decodeProductId } from '@/lib/productUrl';
 
 export default function ProductDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = React.use(params);
+  const numericId = decodeProductId(id);
   const router = useRouter();
   const { addToCart } = useCart();
   const { isWishlisted, toggleWishlist } = useWishlist();
-  const { t } = useLanguage();
+  const { t, language } = useLanguage();
   const { user } = useAuth();
+  const settings = useStoreSettings();
 
   const [product, setProduct] = useState<Product | null>(null);
   const [relatedProducts, setRelatedProducts] = useState<Product[]>([]);
@@ -37,26 +42,34 @@ export default function ProductDetailPage({ params }: { params: Promise<{ id: st
 
   useEffect(() => {
     setLoading(true);
-    fetch(`/api/products/${id}`)
+    if (!numericId) {
+      setLoading(false);
+      return;
+    }
+    fetch(`/api/products/${numericId}`)
       .then(res => res.json())
       .then(data => {
         if (data.status === 'success' && data.product) {
           const p: Product = data.product;
           setProduct(p);
           setActiveImage(p.image);
-          if (p.colors && p.colors.length > 0) {
-            setSelectedColor(p.colors[0]);
-            if (p.colors[0].image_path) {
-              setActiveImage(p.colors[0].image_path);
-            }
-          }
-          if (p.sizes && p.sizes.length > 0) {
-            setSelectedSize(p.sizes[0]);
-          }
+          const colors = (p.colors || []).filter(color =>
+            !color.is_gallery && !['gallery', 'default', 'base'].includes(color.color_name.trim().toLowerCase())
+          );
+          const sizes = Array.from(new Set([
+            ...(p.sizes || []),
+            ...colors.flatMap(color => color.sizes || []),
+          ].map(size => size.trim()).filter(Boolean)));
+          const firstAvailableSize = sizes.find(size =>
+            colors.some(color =>
+              color.sizes?.some(option => option.toLowerCase() === size.toLowerCase()) &&
+              (color.stock == null || Number(color.stock) > 0)
+            )
+          );
 
           // Fetch related
           if (p.category_id) {
-            fetch(`/api/products?categoryId=${p.category_id}&limit=4`)
+            fetch(`/api/products?categoryId=${p.category_id}&limit=4&sort=id_asc&availableOnly=true`)
               .then(r => r.json())
               .then(relData => {
                 if (relData.status === 'success') {
@@ -70,13 +83,13 @@ export default function ProductDetailPage({ params }: { params: Promise<{ id: st
       .catch(() => {})
       .finally(() => setLoading(false));
 
-    fetch(`/api/products/${id}/reviews`)
+    fetch(`/api/products/${numericId}/reviews`)
       .then(response => response.json())
       .then(data => {
         if (data.status === 'success' && Array.isArray(data.reviews)) setReviews(data.reviews);
       })
       .catch(() => {});
-  }, [id]);
+  }, [id, numericId]);
 
   const submitReview = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -134,14 +147,99 @@ export default function ProductDetailPage({ params }: { params: Promise<{ id: st
     );
   }
 
-  const currentPrice = selectedColor?.price ?? (product.discount_price && product.discount_price > 0 ? product.discount_price : product.price);
-  const isOutOfStock = product.stock <= 0;
+  const validColors = (product.colors || []).filter(color =>
+    !color.is_gallery && !['gallery', 'default', 'base'].includes(color.color_name.trim().toLowerCase())
+  );
+  const availableColors = validColors.filter(color => {
+    const variants = validColors.filter(option => option.color_name.trim().toLowerCase() === color.color_name.trim().toLowerCase());
+    return variants.some(option => option.stock == null || Number(option.stock) > 0);
+  });
+  const colorOptions = availableColors.filter((color, index, colors) =>
+    colors.findIndex(option => option.color_name.trim().toLowerCase() === color.color_name.trim().toLowerCase()) === index
+  );
+  const allSizes = [
+    ...(product.sizes || []),
+    ...(product.colors || []).filter(color => !color.is_gallery).flatMap(color => color.sizes || []),
+  ].map(size => size.trim()).filter(Boolean);
+  const sizeOptions = allSizes.filter((size, index) =>
+    (product.colors || []).some(color =>
+      color.sizes?.some(option => option.toLowerCase() === size.toLowerCase()) &&
+      (color.stock == null || Number(color.stock) > 0)
+    ) &&
+    allSizes.findIndex(option => option.toLowerCase() === size.toLowerCase()) === index
+  );
+  const colorVariations = (product.colors || []).filter(color =>
+    selectedColor && color.color_name.trim().toLowerCase() === selectedColor.color_name.trim().toLowerCase()
+  );
+  const selectedVariation = colorVariations.find(color =>
+    color.sizes?.some(size => size.toLowerCase() === selectedSize.toLowerCase())
+  ) || colorVariations[0] || selectedColor;
+  const discountExpiry = product.discount_expiry ? Date.parse(product.discount_expiry) : Number.NaN;
+  const hasActiveDiscount = Boolean(
+    product.discount_price &&
+    product.discount_price > 0 &&
+    (!product.discount_expiry || product.discount_expiry.startsWith('0000-00-00') || Number.isNaN(discountExpiry) || discountExpiry > Date.now())
+  );
+  const currentPrice = selectedVariation?.price ?? (hasActiveDiscount ? product.discount_price! : product.price);
+  const showDiscountPrice = hasActiveDiscount && currentPrice < product.price;
+  const selectedStock = selectedVariation?.stock ?? selectedColor?.stock ?? product.stock;
+  // Keep variation products clickable so missing selections show the proper popup.
+  // Only mark them out of stock after a variation has actually been selected.
+  const hasRequiredVariation = colorOptions.length > 0 || sizeOptions.length > 0;
+  const variationSelected = Boolean(selectedColor || selectedSize);
+  const isOutOfStock = hasRequiredVariation && !variationSelected
+    ? false
+    : Number(selectedStock) <= 0;
   const isFav = isWishlisted(product.id);
+  const rawCategory = (language === 'rw' ? product.cat_name_rw : product.cat_name_en) || product.cat_name || 'Category';
+  const categoryName = ['ibindi', 'other'].includes(rawCategory.trim().toLowerCase()) ? t('other') : rawCategory;
+  const trustBadges = [
+    {
+      id: 1,
+      icon: settings.trust_badge_1_icon || 'fas fa-truck',
+      title: language === 'rw'
+        ? settings.trust_badge_1_title_rw || 'Kugezwaho Vuba'
+        : settings.trust_badge_1_title || 'Fast Delivery',
+      subtitle: language === 'rw'
+        ? settings.trust_badge_1_subtitle_rw || 'Iminota 40 – 1h (Kigali)'
+        : settings.trust_badge_1_subtitle || '40min – 1h (Kigali)',
+    },
+    {
+      id: 2,
+      icon: settings.trust_badge_2_icon || 'fas fa-shield-alt',
+      title: language === 'rw'
+        ? settings.trust_badge_2_title_rw || 'Ibicuruzwa Byizewe'
+        : settings.trust_badge_2_title || 'Quality Guaranteed',
+      subtitle: language === 'rw'
+        ? settings.trust_badge_2_subtitle_rw || '100% Umwimerere'
+        : settings.trust_badge_2_subtitle || '100% authentic',
+    },
+    {
+      id: 3,
+      icon: settings.trust_badge_3_icon || 'fas fa-undo',
+      title: language === 'rw'
+        ? settings.trust_badge_3_title_rw || 'Guhindura mu Minsi 7'
+        : settings.trust_badge_3_title || '7-Day Return',
+      subtitle: language === 'rw'
+        ? settings.trust_badge_3_subtitle_rw || 'Bikorewe ku buntu'
+        : settings.trust_badge_3_subtitle || 'Hassle free policy',
+    },
+    {
+      id: 4,
+      icon: settings.trust_badge_4_icon || 'fas fa-credit-card',
+      title: language === 'rw'
+        ? settings.trust_badge_4_title_rw || 'Kwishyura kuri MoMo & Cash'
+        : settings.trust_badge_4_title || 'MoMo & Cash',
+      subtitle: language === 'rw'
+        ? settings.trust_badge_4_subtitle_rw || 'Wishyura ubonye ibyo watumije'
+        : settings.trust_badge_4_subtitle || 'Pay on delivery',
+    },
+  ];
 
   const allImages = Array.from(new Set([
     product.image,
     ...(product.gallery_images || []),
-    ...(product.colors?.map(c => c.image_path) || [])
+    ...(availableColors.map(c => c.image_path) || [])
   ].filter(Boolean) as string[]));
 
   const currentImgIdx = allImages.indexOf(activeImage);
@@ -159,40 +257,94 @@ export default function ProductDetailPage({ params }: { params: Promise<{ id: st
   };
 
   const handleColorChange = (color: ProductColor) => {
-    setSelectedColor(color);
-    if (color.image_path) {
-      setActiveImage(color.image_path);
+    if (selectedColor?.color_name.trim().toLowerCase() === color.color_name.trim().toLowerCase()) {
+      setSelectedColor(null);
+      setSelectedSize('');
+      setActiveImage(product.image);
+      return;
     }
+    setSelectedColor(color);
+    const matching = (product.colors || []).filter(option =>
+      option.color_name.trim().toLowerCase() === color.color_name.trim().toLowerCase()
+    );
+    const availableSizes = matching.flatMap(option =>
+      option.stock == null || Number(option.stock) > 0 ? option.sizes || [] : []
+    );
+    const nextSize = availableSizes.find(size => size.toLowerCase() === selectedSize.toLowerCase()) || availableSizes[0];
+    setSelectedSize('');
+    const variation = matching.find(option => option.sizes?.some(size => size.toLowerCase() === (nextSize || selectedSize).toLowerCase())) || matching[0];
+    if (variation?.image_path) setActiveImage(variation.image_path);
+  };
+
+  const handleSizeChange = (size: string) => {
+    if (selectedSize.toLowerCase() === size.toLowerCase()) {
+      setSelectedSize('');
+      setActiveImage(selectedColor?.image_path || product.image);
+      return;
+    }
+    setSelectedSize(size);
+    const variations = colorVariations.length > 0 ? colorVariations : product.colors || [];
+    const variation = variations.find(option => option.sizes?.some(value => value.toLowerCase() === size.toLowerCase()));
+    if (variation?.image_path) setActiveImage(variation.image_path);
   };
 
   const handleAddToCart = () => {
-    if (isOutOfStock) return;
+    if (colorOptions.length > 0 && !selectedColor) {
+      void Swal.fire({ icon: 'warning', title: 'Choose a color', text: 'Please select a color before adding this product to your cart.', confirmButtonText: 'Choose color' });
+      return;
+    }
+    if (sizeOptions.length > 0 && !selectedSize) {
+      void Swal.fire({ icon: 'warning', title: 'Choose a size', text: 'Please select a size before adding this product to your cart.', confirmButtonText: 'Choose size' });
+      return;
+    }
+    if (isOutOfStock) {
+      void Swal.fire({ icon: 'warning', title: 'Out of stock', text: 'This selected variation is currently unavailable.', confirmButtonText: 'Okay' });
+      return;
+    }
     addToCart(
       product,
       quantity,
       selectedColor?.color_name,
       selectedSize,
       currentPrice,
-      activeImage
+      activeImage,
+      selectedColor?.variant_name || undefined
     );
-    setAddedToast(true);
-    setTimeout(() => setAddedToast(false), 3000);
+    router.push('/cart');
   };
 
   const handleBuyNow = () => {
-    if (isOutOfStock) return;
+    if (colorOptions.length > 0 && !selectedColor) {
+      void Swal.fire({ icon: 'warning', title: 'Choose a color', text: 'Please select a color before continuing.', confirmButtonText: 'Choose color' });
+      return;
+    }
+    if (sizeOptions.length > 0 && !selectedSize) {
+      void Swal.fire({ icon: 'warning', title: 'Choose a size', text: 'Please select a size before continuing.', confirmButtonText: 'Choose size' });
+      return;
+    }
+    if (isOutOfStock) {
+      void Swal.fire({ icon: 'warning', title: 'Out of stock', text: 'This selected variation is currently unavailable.', confirmButtonText: 'Okay' });
+      return;
+    }
     addToCart(
       product,
       quantity,
       selectedColor?.color_name,
       selectedSize,
       currentPrice,
-      activeImage
+      activeImage,
+      selectedColor?.variant_name || undefined
     );
     router.push('/checkout');
   };
 
-  const whatsappMessage = encodeURIComponent(`Hello Zora! I am interested in ordering: "${product.name}" (Price: ${currentPrice.toLocaleString()} RFW). Could you assist me?`);
+  const whatsappDetails = [
+    selectedColor?.color_name ? `Color: ${selectedColor.color_name}` : '',
+    selectedSize ? `Size: ${selectedSize}` : '',
+  ].filter(Boolean);
+  const whatsappMessage = encodeURIComponent(
+    `Hello, I am interested in buying ${product.name} (ID: ${product.id}${whatsappDetails.length ? `, ${whatsappDetails.join(', ')}` : ''}, Price: ${currentPrice.toLocaleString()} RWF)`
+  );
 
   return (
     <>
@@ -218,7 +370,7 @@ export default function ProductDetailPage({ params }: { params: Promise<{ id: st
         </div>
       )}
 
-      <div className="container py-4">
+      <div className="container py-5">
         {/* Breadcrumb Bar (1:1 Live Site Match) */}
         <nav style={{ fontSize: '0.82rem', color: 'var(--text3)', marginBottom: '1.5rem' }}>
           <Link href="/" style={{ color: 'var(--text3)', textDecoration: 'none' }}>Home</Link>
@@ -229,21 +381,25 @@ export default function ProductDetailPage({ params }: { params: Promise<{ id: st
         </nav>
 
         {/* Product Detail Main Content */}
-        <div className="row g-4 g-lg-5">
+        <div className="row g-4 product-detail-layout">
           {/* Left Column: Image Carousel and Thumbnails */}
-          <div className="col-lg-6">
-            <div style={{ position: 'relative', maxWidth: '440px', margin: '0 auto' }}>
+          <div className="col-md-6 product-detail-gallery-column">
+            <div className="product-detail-img">
+              {allImages.length > 1 && (
+                <div className="slide-badge-counter" aria-live="polite">
+                  <i className="fas fa-images me-1 opacity-75" aria-hidden="true"></i>
+                  {Math.max(currentImgIdx + 1, 1)} / {allImages.length}
+                </div>
+              )}
               <img
                 id="mainProductImg"
                 src={`/uploads/${activeImage || product.image}`}
                 alt={product.name}
                 style={{
                   width: '100%',
+                  height: '100%',
                   aspectRatio: '1 / 1',
                   objectFit: 'contain',
-                  borderRadius: '14px',
-                  border: '1px solid #e2e8f0',
-                  background: '#ffffff',
                   display: 'block'
                 }}
                 onError={e => {
@@ -314,9 +470,10 @@ export default function ProductDetailPage({ params }: { params: Promise<{ id: st
           </div>
 
           {/* Right Column: Details, Selectors, Actions, Perks */}
-          <div className="col-lg-6">
+          <div className="col-md-6 product-detail-info-column">
+            <div className="product-detail-info notranslate">
             <div
-              className="notranslate"
+              className=""
               style={{
                 color: '#3b82f6',
                 fontWeight: 700,
@@ -326,7 +483,7 @@ export default function ProductDetailPage({ params }: { params: Promise<{ id: st
                 marginBottom: '0.4rem'
               }}
             >
-              {product.cat_name || 'Category'}
+              {categoryName}
             </div>
 
             <h1
@@ -343,70 +500,50 @@ export default function ProductDetailPage({ params }: { params: Promise<{ id: st
             </h1>
 
             {/* Rating Stars & Wishlist button */}
-            <div className="d-flex align-items-center justify-content-between mb-3">
+            <div className="d-flex align-items-center justify-content-between mb-3 product-rating-row">
               <div className="d-flex align-items-center gap-1">
                 {[1, 2, 3, 4, 5].map(star => (
                   <i
                     key={star}
-                    className={`fas fa-star ${star <= Math.round(product.rating || 5) ? 'text-warning' : 'text-muted'}`}
+                    className={`${star <= Math.round(product.review_count ? product.rating : 0) ? 'fas text-warning' : 'far text-warning'} fa-star`}
                     style={{ fontSize: '0.85rem' }}
                   ></i>
                 ))}
                 <span className="ms-2 small fw-bold" style={{ color: 'var(--text)' }}>
-                  {(product.rating || 4.9).toFixed(1)} ({product.review_count || 12} reviews)
+                {(product.review_count ? product.rating : 0).toFixed(1)} ({product.review_count || 0} {t('reviews')})
                 </span>
               </div>
-              <button
-                type="button"
-                onClick={() => toggleWishlist(product.id)}
-                className="btn btn-sm d-flex align-items-center gap-1"
-                style={{
-                  borderRadius: '50px',
-                  background: isFav ? 'rgba(239,68,68,0.1)' : 'var(--bg3)',
-                  color: isFav ? 'var(--danger)' : 'var(--text2)',
-                  border: '1px solid var(--border)'
-                }}
-              >
-                <i className={`fas fa-heart ${isFav ? 'text-danger' : ''}`}></i>
-                <span className="small">{isFav ? 'Saved' : 'Wishlist'}</span>
-              </button>
             </div>
 
             {/* Price section */}
             <div style={{ fontSize: '1.65rem', fontWeight: 900, color: '#3b82f6', marginBottom: '1rem' }}>
-              {currentPrice.toLocaleString()} RFW
-              {product.discount_price && product.discount_price > 0 && (
+              {currentPrice.toLocaleString()} RWF
+              {showDiscountPrice && (
                 <span style={{ fontSize: '1.05rem', color: 'var(--text3)', textDecoration: 'line-through', marginLeft: '0.75rem', fontWeight: 500 }}>
-                  {product.price.toLocaleString()} RFW
-                </span>
-              )}
-            </div>
-
-            {/* Availability */}
-            <div style={{ marginBottom: '1.5rem', fontSize: '0.9rem' }}>
-              <span style={{ color: 'var(--text3)' }}>Availability: </span>
-              {isOutOfStock ? (
-                <span style={{ color: '#ef4444', fontWeight: 700 }}>Out of Stock</span>
-              ) : (
-                <span style={{ color: '#22c55e', fontWeight: 700 }}>
-                  <i className="fas fa-check-circle me-1"></i>In Stock ({product.stock} available)
+                  {product.price.toLocaleString()} RWF
                 </span>
               )}
             </div>
 
             {/* Color Selector */}
-            {product.colors && product.colors.length > 0 && (
+            {colorOptions.length > 0 && (
               <div style={{ marginBottom: '1.5rem' }}>
                 <div style={{ fontWeight: 700, fontSize: '0.85rem', textTransform: 'uppercase', letterSpacing: '0.5px', color: 'var(--text2)', marginBottom: '0.6rem' }}>
                   Color: <span style={{ color: '#3b82f6' }}>{selectedColor?.color_name}</span>
                 </div>
                 <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-                  {product.colors.map(col => (
+                  {colorOptions.map(col => (
+                    (() => {
+                      const colorUnavailable = (product.colors || [])
+                        .filter(option => option.color_name.trim().toLowerCase() === col.color_name.trim().toLowerCase())
+                        .every(option => option.stock != null && Number(option.stock) <= 0);
+                      return (
                     <button
-                      key={col.id}
+                      key={col.color_name.toLowerCase()}
                       type="button"
                       onClick={() => handleColorChange(col)}
-                      className={`color-btn ${selectedColor?.id === col.id ? 'active' : ''}`}
+                      disabled={colorUnavailable}
+                      className={`color-btn ${selectedColor?.color_name.toLowerCase() === col.color_name.toLowerCase() ? 'active' : ''}`}
                     >
                       {col.color_hex && (
                         <span
@@ -422,28 +559,37 @@ export default function ProductDetailPage({ params }: { params: Promise<{ id: st
                       )}
                       {col.color_name}
                     </button>
+                      );
+                    })()
                   ))}
                 </div>
               </div>
             )}
 
             {/* Size Selector */}
-            {product.sizes && product.sizes.length > 0 && (
+            {sizeOptions.length > 0 && (
               <div style={{ marginBottom: '1.5rem' }}>
                 <div style={{ fontWeight: 700, fontSize: '0.85rem', textTransform: 'uppercase', letterSpacing: '0.5px', color: 'var(--text2)', marginBottom: '0.6rem' }}>
                   Size: <span style={{ color: '#3b82f6' }}>{selectedSize}</span>
                 </div>
                 <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-                  {product.sizes.map(s => (
+                  {sizeOptions.map(s => {
+                    const variants = (product.colors || []).filter(color =>
+                      color.sizes?.some(size => size.toLowerCase() === s.toLowerCase())
+                    );
+                    const unavailable = variants.length > 0 && variants.every(color => color.stock != null && Number(color.stock) <= 0);
+                    return (
                     <button
                       key={s}
                       type="button"
-                      onClick={() => setSelectedSize(s)}
+                      onClick={() => handleSizeChange(s)}
+                      disabled={unavailable}
                       className={`size-btn ${selectedSize === s ? 'active' : ''}`}
                     >
                       {s}
                     </button>
-                  ))}
+                    );
+                  })}
                 </div>
               </div>
             )}
@@ -464,7 +610,7 @@ export default function ProductDetailPage({ params }: { params: Promise<{ id: st
                 <button
                   type="button"
                   onClick={handleAddToCart}
-                  disabled={isOutOfStock}
+                  disabled={Boolean(selectedColor || selectedSize) && isOutOfStock}
                   className="btn-product-action btn-cart"
                 >
                   <i className="fas fa-shopping-cart me-2"></i> Add to Cart
@@ -473,7 +619,7 @@ export default function ProductDetailPage({ params }: { params: Promise<{ id: st
                 <button
                   type="button"
                   onClick={handleBuyNow}
-                  disabled={isOutOfStock}
+                  disabled={Boolean(selectedColor || selectedSize) && isOutOfStock}
                   className="btn-product-action btn-buy"
                 >
                   <i className="fas fa-bolt me-2"></i> Buy Now
@@ -486,52 +632,30 @@ export default function ProductDetailPage({ params }: { params: Promise<{ id: st
                 rel="noopener noreferrer"
                 className="btn-product-action btn-whatsapp"
               >
-                <i className="fab fa-whatsapp me-2 fs-5"></i> Order via WhatsApp
+                <i className="fab fa-whatsapp me-2 fs-5"></i> {t('ask_whatsapp')}
               </a>
             </div>
 
             {/* Perks Box (2x2 Grid) */}
             <div className="product-perks-box">
               <div className="row g-3">
-                <div className="col-6">
-                  <div className="perk-item">
-                    <div className="perk-icon-wrap"><i className="fas fa-shipping-fast"></i></div>
-                    <div>
-                      <div className="perk-text-title">Fast Delivery</div>
-                      <div className="perk-text-sub">40min – 1h (Kigali)</div>
+                {trustBadges.map(badge => (
+                  <div className="col-6" key={badge.id}>
+                    <div className="perk-item">
+                      <div className="perk-icon-wrap">
+                        <i className={badge.icon} aria-hidden="true"></i>
+                      </div>
+                      <div>
+                        <div className="perk-text-title">{badge.title}</div>
+                        <div className="perk-text-sub">{badge.subtitle}</div>
+                      </div>
                     </div>
                   </div>
-                </div>
-                <div className="col-6">
-                  <div className="perk-item">
-                    <div className="perk-icon-wrap"><i className="fas fa-shield-alt"></i></div>
-                    <div>
-                      <div className="perk-text-title">Quality Guaranteed</div>
-                      <div className="perk-text-sub">100% authentic</div>
-                    </div>
-                  </div>
-                </div>
-                <div className="col-6">
-                  <div className="perk-item">
-                    <div className="perk-icon-wrap"><i className="fas fa-undo"></i></div>
-                    <div>
-                      <div className="perk-text-title">7-Day Return</div>
-                      <div className="perk-text-sub">Hassle free policy</div>
-                    </div>
-                  </div>
-                </div>
-                <div className="col-6">
-                  <div className="perk-item">
-                    <div className="perk-icon-wrap"><i className="fas fa-credit-card"></i></div>
-                    <div>
-                      <div className="perk-text-title">MoMo & Cash</div>
-                      <div className="perk-text-sub">Pay on delivery</div>
-                    </div>
-                  </div>
-                </div>
+                ))}
               </div>
             </div>
 
+            </div>
           </div>
         </div>
 
@@ -566,7 +690,10 @@ export default function ProductDetailPage({ params }: { params: Promise<{ id: st
                   color: 'var(--text)'
                 }}
               >
-                <div style={{ whiteSpace: 'pre-line' }}>{product.description}</div>
+                <div
+                  className="product-description-content"
+                  dangerouslySetInnerHTML={{ __html: product.description || '<p>No description available.</p>' }}
+                />
               </div>
             )}
 
@@ -605,9 +732,9 @@ export default function ProductDetailPage({ params }: { params: Promise<{ id: st
             <h3 className="section-title mb-4" style={{ fontSize: '1.4rem' }}>
               Related Products
             </h3>
-            <div className="row g-3">
+            <div className="row g-3 related-products-grid">
               {relatedProducts.map(rp => (
-                <div key={rp.id} className="col-6 col-sm-4 col-md-3">
+                <div key={rp.id} className="col-6 col-sm-4 col-md-3 related-product-item">
                   <ProductCard product={rp} />
                 </div>
               ))}

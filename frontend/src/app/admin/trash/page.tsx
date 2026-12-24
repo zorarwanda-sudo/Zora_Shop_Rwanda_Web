@@ -5,14 +5,26 @@ import Link from 'next/link';
 import Swal from 'sweetalert2';
 import { Order } from '@/types';
 
+interface ArchivedItem {
+  id: number;
+  item_type: string;
+  item_id: number;
+  item_identifier?: string | null;
+  item_title?: string | null;
+  item_summary?: string | null;
+  deleted_at: string;
+}
+
 export default function AdminTrashPage() {
   const [items, setItems] = useState<Order[]>([]);
+  const [archivedItems, setArchivedItems] = useState<ArchivedItem[]>([]);
   const [stats, setStats] = useState({
     total_trashed: 0,
     total_trashed_amount: 0,
     trashed_this_month: 0,
   });
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
 
   // Filters
   const [searchTerm, setSearchTerm] = useState('');
@@ -21,6 +33,7 @@ export default function AdminTrashPage() {
 
   // Bulk selection
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
+  const [selectedArchivedIds, setSelectedArchivedIds] = useState<number[]>([]);
 
   // Inspect Modal
   const [viewOrder, setViewOrder] = useState<Order | null>(null);
@@ -32,16 +45,100 @@ export default function AdminTrashPage() {
       if (statusFilter) params.append('status', statusFilter);
       const res = await fetch(`/api/admin/trash?${params.toString()}`);
       const data = await res.json();
-      if (data.status === 'success') {
-        setItems(data.items || []);
-        if (data.stats) {
-          setStats(data.stats);
-        }
+      if (!res.ok || data.status !== 'success') {
+        throw new Error(data.message || 'Unable to load deleted records.');
       }
+      setItems(data.items || []);
+      setArchivedItems(data.trashItems || []);
+      if (data.stats) setStats(data.stats);
+      setError('');
     } catch (err) {
-      console.error('Error fetching trash data:', err);
+      setError(err instanceof Error ? err.message : 'Unable to load deleted records.');
     } finally {
       setLoading(false);
+    }
+  };
+
+  const restoreArchivedItem = async (item: ArchivedItem) => {
+    try {
+      const response = await fetch('/api/admin/trash', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'restore_trash_item', id: item.id }),
+      });
+      const data = await response.json();
+      if (!response.ok || data.status !== 'success' || !data.restored) {
+        throw new Error(data.message || 'This item could not be restored.');
+      }
+      await loadTrash();
+      await Swal.fire({ icon: 'success', title: 'Item restored', text: item.item_title || item.item_identifier || item.item_type, timer: 1500, showConfirmButton: false });
+    } catch (restoreError) {
+      setError(restoreError instanceof Error ? restoreError.message : 'Unable to restore this item.');
+    }
+  };
+
+  const permanentlyDeleteArchivedItem = async (item: ArchivedItem) => {
+    const confirmation = await Swal.fire({
+      title: 'Delete this item permanently?',
+      text: 'This action cannot be undone.',
+      icon: 'warning',
+      showCancelButton: true,
+      confirmButtonText: 'Delete Permanently',
+      confirmButtonColor: '#dc3545',
+    });
+    if (!confirmation.isConfirmed) return;
+    try {
+      const response = await fetch('/api/admin/trash', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'permanent_delete_trash_item', id: item.id }),
+      });
+      const data = await response.json();
+      if (!response.ok || data.status !== 'success' || !data.deleted) {
+        throw new Error(data.message || 'This item could not be deleted.');
+      }
+      setSelectedArchivedIds(current => current.filter(id => id !== item.id));
+      await loadTrash();
+      await Swal.fire({ icon: 'success', title: 'Item deleted permanently', timer: 1300, showConfirmButton: false });
+    } catch (deleteError) {
+      setError(deleteError instanceof Error ? deleteError.message : 'Unable to delete this item.');
+    }
+  };
+
+  const handleArchivedBulkAction = async (action: 'bulk_restore_trash_items' | 'bulk_permanent_delete_trash_items') => {
+    if (!selectedArchivedIds.length) return;
+    if (action === 'bulk_permanent_delete_trash_items') {
+      const confirmation = await Swal.fire({
+        title: 'Delete selected items permanently?',
+        text: 'This action cannot be undone.',
+        icon: 'warning',
+        showCancelButton: true,
+        confirmButtonText: 'Delete Permanently',
+        confirmButtonColor: '#dc3545',
+      });
+      if (!confirmation.isConfirmed) return;
+    }
+    try {
+      const response = await fetch('/api/admin/trash', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action, ids: selectedArchivedIds }),
+      });
+      const data = await response.json();
+      if (!response.ok || data.status !== 'success') {
+        throw new Error(data.message || 'The selected items could not be processed.');
+      }
+      setSelectedArchivedIds([]);
+      await loadTrash();
+      await Swal.fire({
+        icon: 'success',
+        title: action === 'bulk_restore_trash_items' ? 'Items restored' : 'Items deleted permanently',
+        text: data.message || `${data.count || 0} item(s) processed.`,
+        timer: 1600,
+        showConfirmButton: false,
+      });
+    } catch (actionError) {
+      setError(actionError instanceof Error ? actionError.message : 'Unable to process selected items.');
     }
   };
 
@@ -126,21 +223,22 @@ export default function AdminTrashPage() {
         body: JSON.stringify({ action: 'restore', id }),
       });
       const data = await res.json();
-      if (data.status === 'success') {
-        Swal.fire({
-          toast: true,
-          position: 'top-end',
-          icon: 'success',
-          title: `Restored order #${orderNum}`,
-          timer: 1500,
-          showConfirmButton: false,
-        });
-        if (viewOrder?.id === id) setViewOrder(null);
-        setSelectedIds((prev) => prev.filter((x) => x !== id));
-        loadTrash();
+      if (!res.ok || data.status !== 'success' || !data.restored) {
+        throw new Error(data.message || 'This order could not be restored.');
       }
-    } catch {
-      Swal.fire('Error', 'Failed to restore item', 'error');
+      Swal.fire({
+        toast: true,
+        position: 'top-end',
+        icon: 'success',
+        title: `Restored order #${orderNum}`,
+        timer: 1500,
+        showConfirmButton: false,
+      });
+      if (viewOrder?.id === id) setViewOrder(null);
+      setSelectedIds((prev) => prev.filter((x) => x !== id));
+      loadTrash();
+    } catch (restoreError) {
+      Swal.fire('Error', restoreError instanceof Error ? restoreError.message : 'Failed to restore order.', 'error');
     }
   };
 
@@ -247,19 +345,20 @@ export default function AdminTrashPage() {
           body: JSON.stringify({ action: 'permanent_delete', id }),
         });
         const data = await res.json();
-        if (data.status === 'success') {
-          Swal.fire({
-            icon: 'success',
-            title: 'Deleted Forever',
-            timer: 1200,
-            showConfirmButton: false,
-          });
-          if (viewOrder?.id === id) setViewOrder(null);
-          setSelectedIds((prev) => prev.filter((x) => x !== id));
-          loadTrash();
+        if (!res.ok || data.status !== 'success' || !data.deleted) {
+          throw new Error(data.message || 'This order could not be deleted.');
         }
-      } catch {
-        Swal.fire('Error', 'Failed to delete permanently', 'error');
+        Swal.fire({
+          icon: 'success',
+          title: 'Deleted Forever',
+          timer: 1200,
+          showConfirmButton: false,
+        });
+        if (viewOrder?.id === id) setViewOrder(null);
+        setSelectedIds((prev) => prev.filter((x) => x !== id));
+        loadTrash();
+      } catch (deleteError) {
+        Swal.fire('Error', deleteError instanceof Error ? deleteError.message : 'Failed to delete order permanently.', 'error');
       }
     }
   };
@@ -267,26 +366,28 @@ export default function AdminTrashPage() {
   // Empty Trash
   const handleEmptyTrash = async () => {
     const result = await Swal.fire({
-      title: 'PERMANENTLY EMPTY TRASH?',
-      text: `PERMANENTLY DELETE all ${stats.total_trashed} orders in trash? This cannot be undone!`,
+      title: 'Permanently empty all Trash?',
+      text: `Permanently delete ${allTrashCount} trashed record(s), including orders and other content? This cannot be undone.`,
       icon: 'warning',
       showCancelButton: true,
       confirmButtonColor: '#dc3545',
       cancelButtonColor: '#6c757d',
-      confirmButtonText: 'Empty Trash',
+      confirmButtonText: 'Empty All Trash',
     });
 
     if (result.isConfirmed) {
       try {
         const res = await fetch('/api/admin/trash', { method: 'DELETE' });
         const data = await res.json();
-        if (data.status === 'success') {
-          Swal.fire('Emptied!', data.message, 'success');
-          setSelectedIds([]);
-          loadTrash();
+        if (!res.ok || data.status !== 'success') {
+          throw new Error(data.message || 'Trash could not be emptied.');
         }
-      } catch {
-        Swal.fire('Error', 'Failed to empty trash', 'error');
+        Swal.fire('Emptied!', data.message, 'success');
+        setSelectedIds([]);
+        setSelectedArchivedIds([]);
+        loadTrash();
+      } catch (emptyError) {
+        Swal.fire('Error', emptyError instanceof Error ? emptyError.message : 'Failed to empty trash.', 'error');
       }
     }
   };
@@ -309,75 +410,48 @@ export default function AdminTrashPage() {
     }
   };
 
+  const allTrashCount = stats.total_trashed + archivedItems.length;
+
   return (
     <div>
       {/* HEADER */}
-      <div className="d-flex flex-wrap justify-content-between align-items-center mb-4 gap-3">
-        <div>
-          <h2
-            className="admin-page-title mb-1 fw-bold"
-            style={{ color: 'var(--primary)', fontFamily: 'Playfair Display, serif' }}
+      <div className="d-flex flex-wrap justify-content-end align-items-center mb-3 gap-2">
+        <Link href="/admin/orders" className="btn btn-outline-primary btn-sm rounded-3 px-3 fw-semibold">
+          <i className="fas fa-shopping-cart me-1"></i> Active Orders
+        </Link>
+        {stats.total_trashed > 0 && (
+          <button
+            type="button"
+            onClick={handleRestoreAll}
+            className="btn btn-success btn-sm rounded-3 px-3 fw-semibold"
           >
-            <i className="fas fa-trash-alt me-2" style={{ color: 'var(--accent)' }}></i>
-            Orders Trash &amp; Recovery
-          </h2>
-          <p className="text-muted small mb-0">
-            Search, restore, or permanently purge deleted customer orders.
-          </p>
-        </div>
-        <div className="d-flex align-items-center gap-2 flex-wrap">
-          <Link href="/admin/orders" className="btn btn-outline-primary shadow-sm btn-sm px-3 py-2 fw-semibold">
-            <i className="fas fa-shopping-cart me-1"></i> Active Orders
-          </Link>
-          {stats.total_trashed > 0 && (
-            <>
-              <button
-                type="button"
-                onClick={handleRestoreAll}
-                className="btn btn-success shadow-sm btn-sm px-3 py-2 fw-semibold"
-              >
-                <i className="fas fa-undo-alt me-1"></i> Restore All
-              </button>
-              <button
-                type="button"
-                onClick={handleEmptyTrash}
-                className="btn btn-danger shadow-sm btn-sm px-3 py-2 fw-semibold"
-              >
-                <i className="fas fa-dumpster me-1"></i> Empty Trash
-              </button>
-            </>
-          )}
-        </div>
+            <i className="fas fa-undo-alt me-1"></i> Restore All Orders
+          </button>
+        )}
+        {allTrashCount > 0 && (
+          <button
+            type="button"
+            onClick={handleEmptyTrash}
+            className="btn btn-danger btn-sm rounded-3 px-3 fw-semibold"
+          >
+            <i className="fas fa-dumpster me-1"></i> Empty All Trash
+          </button>
+        )}
       </div>
+      {error && <div className="alert alert-danger py-2" role="alert">{error}</div>}
 
       {/* STATS CARDS */}
-      <div className="row g-4 mb-4">
+      <div className="row g-3 mb-3">
         <div className="col-12 col-md-4">
-          <div
-            className="dashboard-card p-3 h-100 d-flex align-items-center gap-3"
-            style={{ borderBottom: '4px solid #fb7c00' }}
-          >
-            <div
-              className="rounded-3 d-flex align-items-center justify-content-center"
-              style={{
-                width: '54px',
-                height: '54px',
-                background: 'rgba(251, 124, 0, 0.12)',
-                color: '#fb7c00',
-                fontSize: '1.5rem',
-                flexShrink: 0,
-              }}
-            >
+          <div className="admin-card p-3 h-100 d-flex align-items-center gap-3 mb-0">
+            <div className="admin-kpi-icon-sm bg-primary bg-opacity-10 text-primary">
               <i className="fas fa-trash-alt"></i>
             </div>
             <div>
-              <div
-                className="fs-3 fw-bold"
-                style={{ color: '#fb7c00', fontFamily: 'Playfair Display, serif' }}
-              >
+              <div className="fw-bold" style={{ fontSize: '1.15rem', color: 'var(--text)' }}>
                 {stats.total_trashed.toLocaleString()}
               </div>
-              <div className="text-muted small fw-semibold text-uppercase" style={{ letterSpacing: '0.5px' }}>
+              <div className="text-muted text-uppercase fw-bold" style={{ fontSize: '0.64rem', letterSpacing: '0.5px' }}>
                 Orders in Trash
               </div>
             </div>
@@ -385,31 +459,15 @@ export default function AdminTrashPage() {
         </div>
 
         <div className="col-12 col-md-4">
-          <div
-            className="dashboard-card p-3 h-100 d-flex align-items-center gap-3"
-            style={{ borderBottom: '4px solid #012a5e' }}
-          >
-            <div
-              className="rounded-3 d-flex align-items-center justify-content-center"
-              style={{
-                width: '54px',
-                height: '54px',
-                background: 'rgba(1, 42, 94, 0.12)',
-                color: '#012a5e',
-                fontSize: '1.5rem',
-                flexShrink: 0,
-              }}
-            >
+          <div className="admin-card p-3 h-100 d-flex align-items-center gap-3 mb-0">
+            <div className="admin-kpi-icon-sm bg-success bg-opacity-10 text-success">
               <i className="fas fa-money-bill-wave"></i>
             </div>
             <div>
-              <div
-                className="fs-3 fw-bold"
-                style={{ color: 'var(--primary)', fontFamily: 'Playfair Display, serif' }}
-              >
-                {stats.total_trashed_amount.toLocaleString()} RFW
+              <div className="fw-bold" style={{ fontSize: '1.15rem', color: 'var(--text)' }}>
+                {stats.total_trashed_amount.toLocaleString()} RWF
               </div>
-              <div className="text-muted small fw-semibold text-uppercase" style={{ letterSpacing: '0.5px' }}>
+              <div className="text-muted text-uppercase fw-bold" style={{ fontSize: '0.64rem', letterSpacing: '0.5px' }}>
                 Total Trashed Value
               </div>
             </div>
@@ -417,31 +475,15 @@ export default function AdminTrashPage() {
         </div>
 
         <div className="col-12 col-md-4">
-          <div
-            className="dashboard-card p-3 h-100 d-flex align-items-center gap-3"
-            style={{ borderBottom: '4px solid #17a2b8' }}
-          >
-            <div
-              className="rounded-3 d-flex align-items-center justify-content-center"
-              style={{
-                width: '54px',
-                height: '54px',
-                background: 'rgba(23, 162, 184, 0.12)',
-                color: '#17a2b8',
-                fontSize: '1.5rem',
-                flexShrink: 0,
-              }}
-            >
+          <div className="admin-card p-3 h-100 d-flex align-items-center gap-3 mb-0">
+            <div className="admin-kpi-icon-sm bg-info bg-opacity-10 text-info">
               <i className="fas fa-calendar-alt"></i>
             </div>
             <div>
-              <div
-                className="fs-3 fw-bold text-info"
-                style={{ fontFamily: 'Playfair Display, serif' }}
-              >
+              <div className="fw-bold" style={{ fontSize: '1.15rem', color: 'var(--text)' }}>
                 {stats.trashed_this_month.toLocaleString()}
               </div>
-              <div className="text-muted small fw-semibold text-uppercase" style={{ letterSpacing: '0.5px' }}>
+              <div className="text-muted text-uppercase fw-bold" style={{ fontSize: '0.64rem', letterSpacing: '0.5px' }}>
                 Deleted This Month
               </div>
             </div>
@@ -450,7 +492,7 @@ export default function AdminTrashPage() {
       </div>
 
       {/* SEARCH AND FILTER BAR */}
-      <div className="dashboard-card p-3 mb-4">
+      <div className="admin-card p-3 mb-3">
         <div className="row g-3 align-items-end">
           <div className="col-12 col-md-5">
             <label className="form-label fw-bold small text-uppercase text-primary mb-1" style={{ fontSize: '0.75rem' }}>
@@ -580,9 +622,9 @@ export default function AdminTrashPage() {
       )}
 
       {/* TRASH TABLE */}
-      <div className="dashboard-card p-0 overflow-hidden">
+      <div className="admin-card admin-table-card p-0 overflow-hidden">
         <div className="table-responsive">
-          <table className="table align-middle table-hover mb-0">
+          <table className="table admin-table align-middle mb-0">
             <thead style={{ background: 'var(--bg2)' }}>
               <tr>
                 <th style={{ width: '40px' }}>
@@ -674,7 +716,7 @@ export default function AdminTrashPage() {
                         <div className="text-muted small">{o.customer_email || o.customer_phone || 'N/A'}</div>
                       </td>
                       <td className="fw-bold" style={{ color: 'var(--primary)' }}>
-                        {o.total_amount?.toLocaleString()} RFW
+                        {o.total_amount?.toLocaleString()} RWF
                       </td>
                       <td>
                         <span className={`badge ${getStatusBadgeClass(o.status)} px-2 py-1`}>
@@ -724,6 +766,84 @@ export default function AdminTrashPage() {
                   );
                 })
               )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div className="dashboard-card p-0 overflow-hidden mt-4">
+        <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 p-3 border-bottom" style={{ borderColor: 'var(--border)' }}>
+          <div>
+            <h5 className="fw-bold mb-0">Other Deleted Records <span className="badge bg-light text-dark border rounded-pill">{archivedItems.length}</span></h5>
+            <small className="text-muted">Products, categories, coupons, customers, pages, and support tickets.</small>
+          </div>
+          {selectedArchivedIds.length > 0 && (
+            <div className="d-flex gap-2 flex-wrap">
+              <button type="button" className="btn btn-sm btn-success" onClick={() => handleArchivedBulkAction('bulk_restore_trash_items')}>
+                <i className="fas fa-undo-alt me-1" /> Restore Selected
+              </button>
+              <button type="button" className="btn btn-sm btn-danger" onClick={() => handleArchivedBulkAction('bulk_permanent_delete_trash_items')}>
+                <i className="fas fa-trash-alt me-1" /> Delete Permanently
+              </button>
+            </div>
+          )}
+        </div>
+        <div className="table-responsive">
+          <table className="table admin-table align-middle mb-0">
+            <thead>
+              <tr>
+                <th style={{ width: 40 }}>
+                  <input
+                    className="form-check-input"
+                    type="checkbox"
+                    aria-label="Select all other deleted records"
+                    checked={archivedItems.length > 0 && selectedArchivedIds.length === archivedItems.length}
+                    onChange={event => setSelectedArchivedIds(event.target.checked ? archivedItems.map(item => item.id) : [])}
+                  />
+                </th>
+                <th>Type</th>
+                <th>Identifier</th>
+                <th>Title</th>
+                <th>Summary</th>
+                <th>Date Deleted</th>
+                <th className="text-end">Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {loading ? (
+                <tr><td colSpan={7} className="text-center py-4"><span className="spinner-border spinner-border-sm text-primary" role="status" /></td></tr>
+              ) : archivedItems.length === 0 ? (
+                <tr><td colSpan={7} className="text-center text-muted py-4">No other deleted records in Trash.</td></tr>
+              ) : archivedItems.map(item => (
+                <tr key={`${item.item_type}-${item.id}`} className={selectedArchivedIds.includes(item.id) ? 'table-active' : ''}>
+                  <td>
+                    <input
+                      className="form-check-input"
+                      type="checkbox"
+                      aria-label={`Select ${item.item_title || item.item_type}`}
+                      checked={selectedArchivedIds.includes(item.id)}
+                      onChange={() => setSelectedArchivedIds(current => current.includes(item.id)
+                        ? current.filter(id => id !== item.id)
+                        : [...current, item.id])}
+                    />
+                  </td>
+                  <td><span className="badge bg-secondary text-uppercase">{item.item_type.replace(/_/g, ' ')}</span></td>
+                  <td className="text-muted font-monospace">{item.item_identifier || `#${item.item_id}`}</td>
+                  <td className="fw-semibold">{item.item_title || '—'}</td>
+                  <td className="small text-muted">{item.item_summary || '—'}</td>
+                  <td className="small text-muted">{new Date(item.deleted_at).toLocaleDateString('en-US', { month: 'short', day: '2-digit', year: 'numeric' })}</td>
+                  <td className="text-end">
+                    <div className="d-flex justify-content-end gap-1">
+                      <button type="button" className="btn btn-sm btn-outline-success" title="Restore item" onClick={() => restoreArchivedItem(item)}>
+                        <i className="fas fa-undo-alt" />
+                      </button>
+                      <button type="button" className="btn btn-sm btn-outline-danger" title="Delete permanently" onClick={() => permanentlyDeleteArchivedItem(item)}>
+                        <i className="fas fa-trash-alt" />
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+              ))}
             </tbody>
           </table>
         </div>
@@ -801,7 +921,7 @@ export default function AdminTrashPage() {
                       Order Summary
                     </h6>
                     <div className="fs-4 fw-bold text-primary mb-1">
-                      {viewOrder.total_amount?.toLocaleString()} RFW
+                      {viewOrder.total_amount?.toLocaleString()} RWF
                     </div>
                     <div className="mb-1">
                       <span className={`badge ${getStatusBadgeClass(viewOrder.status)} px-3 py-1`}>
@@ -830,7 +950,7 @@ export default function AdminTrashPage() {
                       style={{ fontSize: '0.8rem', letterSpacing: '1px' }}
                     >
                       <i className="fas fa-shipping-fast me-2"></i>
-                      Shipping &amp; Delivery Destination
+                      Delivery Destination
                     </h6>
                     <div style={{ fontSize: '0.92rem', lineHeight: 1.6 }}>
                       <div className="mb-1">
@@ -921,14 +1041,14 @@ export default function AdminTrashPage() {
                                   </div>
                                 </div>
                               </td>
-                              <td className="text-muted">{Number(item.price).toLocaleString()} RFW</td>
+                              <td className="text-muted">{Number(item.price).toLocaleString()} RWF</td>
                               <td>
                                 <span className="badge bg-light text-dark border px-2 py-1">
                                   {item.quantity}
                                 </span>
                               </td>
                               <td className="text-end fw-bold" style={{ color: 'var(--primary)' }}>
-                                {sub.toLocaleString()} RFW
+                                {sub.toLocaleString()} RWF
                               </td>
                             </tr>
                           );

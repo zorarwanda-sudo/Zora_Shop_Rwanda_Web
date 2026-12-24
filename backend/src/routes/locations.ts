@@ -1,11 +1,55 @@
 import { Router, Request, Response } from 'express';
 import { RWANDA_LOCATIONS } from '../data/rwandaLocations';
+import { isDatabaseConfigured, query } from '../db/postgres';
 
 const router = Router();
+const LOCATION_TYPES = ['province', 'district', 'sector', 'cell', 'village'] as const;
+type LocationType = typeof LOCATION_TYPES[number];
 
 // GET /api/locations
-router.get('/', (req: Request, res: Response) => {
+router.get('/', async (req: Request, res: Response) => {
   try {
+    const type = typeof req.query.type === 'string' ? req.query.type : undefined;
+    if (type) {
+      if (!LOCATION_TYPES.includes(type as LocationType)) {
+        return res.status(400).json({ status: 'error', message: 'Invalid location type.' });
+      }
+      if (!isDatabaseConfigured()) {
+        return res.status(503).json({ status: 'error', message: 'Delivery locations are unavailable.' });
+      }
+
+      let parentId: number | null = null;
+      if (req.query.parent_id !== undefined) {
+        const parsedParentId = Number(req.query.parent_id);
+        if (!Number.isSafeInteger(parsedParentId) || parsedParentId <= 0) {
+          return res.status(400).json({ status: 'error', message: 'Invalid parent location.' });
+        }
+        parentId = parsedParentId;
+      }
+
+      const result = await query<{
+        id: number;
+        name: string;
+        type: LocationType;
+        parent_id: number | null;
+        delivery_fee: number | string | null;
+      }>(
+        `SELECT id, name, type, parent_id, delivery_fee
+         FROM rwanda_locations
+         WHERE type = $1 AND parent_id IS NOT DISTINCT FROM $2
+         ORDER BY name ASC`,
+        [type, parentId]
+      );
+
+      return res.json({
+        status: 'success',
+        data: result.rows.map(location => ({
+          ...location,
+          delivery_fee: Number(location.delivery_fee || 0),
+        })),
+      });
+    }
+
     const provinceId = req.query.province as string | undefined;
     const districtId = req.query.district as string | undefined;
 
@@ -30,8 +74,9 @@ router.get('/', (req: Request, res: Response) => {
     }
 
     return res.json({ status: 'success', data: district.sectors || [] });
-  } catch (err: any) {
-    return res.status(500).json({ status: 'error', message: err.message });
+  } catch (err) {
+    console.error('Location lookup failed:', err);
+    return res.status(500).json({ status: 'error', message: 'Unable to load delivery locations.' });
   }
 });
 

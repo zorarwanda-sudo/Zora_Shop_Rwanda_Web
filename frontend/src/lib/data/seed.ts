@@ -388,7 +388,7 @@ export const SEED_ORDERS: Order[] = [
     payment_status: 'Pending',
     status: 'Pending',
     rider_id: null,
-    order_notes: 'Please bring exact change for 50,000 RFW',
+    order_notes: 'Please bring exact change for 50,000 RWF',
     created_at: '2026-09-10T09:10:00Z',
     items: [
       { id: 2, order_id: 1002, product_id: 3, product_name: 'Magnetic Wireless Power Bank 10,000mAh', image: 'wireless-power-bank-1.jpeg', color: 'Titanium Grey', size: '10000mAh', quantity: 1, price: 28000 },
@@ -432,7 +432,7 @@ export const SEED_SETTINGS: StoreSettings = {
   support_phone: '+250785242513',
   support_email: 'zorarwanda@gmail.com',
   store_address: 'Kigali, Rwanda',
-  currency: 'RFW',
+  currency: 'RWF',
   site_font_family: "'DM Sans', sans-serif",
   free_shipping_threshold: 60000
 };
