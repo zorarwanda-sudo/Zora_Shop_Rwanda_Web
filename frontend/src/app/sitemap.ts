@@ -2,7 +2,7 @@ import type { MetadataRoute } from 'next';
 import { productUrl } from '@/lib/productUrl';
 
 const BASE_URL = process.env.NEXT_PUBLIC_SITE_URL || 'https://zorashoprw.com';
-const BACKEND_URL = process.env.BACKEND_URL || 'http://localhost:5000';
+const BACKEND_URL = process.env.BACKEND_URL || 'https://zora-shop-rwanda-web-backend.vercel.app';
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const staticRoutes = [
