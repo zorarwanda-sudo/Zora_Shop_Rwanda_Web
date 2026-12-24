@@ -9,8 +9,12 @@ export interface ActionMenuItem {
   iconClass?: string;
   href?: string;
   target?: string;
+  className?: string;
+  external?: boolean;
   danger?: boolean;
   divider?: boolean;
+  dividerBefore?: boolean;
+  disabled?: boolean;
   onClick?: () => void;
 }
 
@@ -62,10 +66,11 @@ export function ActionMenu({ items, title = 'Actions' }: { items: ActionMenuItem
                 <Link
                   key={idx}
                   href={item.href}
-                  target={item.target}
-                  rel={item.target === '_blank' ? 'noopener noreferrer' : undefined}
-                  className={`dropdown-item${item.danger ? ' text-danger' : ''}`}
+                  target={item.external ? '_blank' : item.target}
+                  rel={item.external || item.target === '_blank' ? 'noopener noreferrer' : undefined}
+                  className={`dropdown-item${item.danger ? ' text-danger' : ''}${item.className ? ` ${item.className}` : ''}`}
                   onClick={() => setOpen(false)}
+                  aria-disabled={item.disabled}
                 >
                   {content}
                 </Link>
@@ -75,8 +80,10 @@ export function ActionMenu({ items, title = 'Actions' }: { items: ActionMenuItem
               <button
                 key={idx}
                 type="button"
-                className={`dropdown-item${item.danger ? ' text-danger' : ''}`}
+                className={`dropdown-item${item.danger ? ' text-danger' : ''}${item.className ? ` ${item.className}` : ''}`}
+                disabled={item.disabled}
                 onClick={() => {
+                  if (item.disabled) return;
                   setOpen(false);
                   item.onClick?.();
                 }}
@@ -90,3 +97,5 @@ export function ActionMenu({ items, title = 'Actions' }: { items: ActionMenuItem
     </div>
   );
 }
+
+export default ActionMenu;

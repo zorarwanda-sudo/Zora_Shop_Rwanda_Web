@@ -324,7 +324,7 @@ export default function AdminInventoryPage() {
                               label: 'View on Store',
                               icon: 'fas fa-external-link-alt',
                               iconClass: 'text-success',
-                              href: productUrl(row),
+                              href: productUrl(row.id),
                               external: true,
                             },
                             {
