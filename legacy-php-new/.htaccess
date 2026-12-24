@@ -1,0 +1,86 @@
+
+
+Options -MultiViews
+RewriteEngine On
+
+# Force HTTPS and canonical domain (zorarwanda.com) in production
+RewriteCond %{HTTP_HOST} ^www\.zorarwanda\.com$ [NC]
+RewriteRule ^(.*)$ https://zorarwanda.com/$1 [R=301,L]
+
+RewriteCond %{HTTP_HOST} ^zorarwanda\.com$ [NC]
+RewriteCond %{HTTPS} !=on
+RewriteCond %{HTTP:X-Forwarded-Proto} !https
+RewriteRule ^(.*)$ https://zorarwanda.com/$1 [R=301,L]
+
+# Block direct access to sensitive environment and configuration files
+<FilesMatch "^\.(env|db_installed)">
+    Order allow,deny
+    Deny from all
+</FilesMatch>
+
+
+# Redirect /index and /index.php to directory root (/) without "index" in the URL
+RewriteCond %{REQUEST_METHOD} GET
+RewriteCond %{THE_REQUEST} ^[A-Z]{3,}\s(/(?:[^\s?]*/)*)index(?:\.php)?(?=[?\s]) [NC]
+RewriteRule ^ %1 [R=301,L,QSA]
+
+# Redirect external .php requests to extensionless urls (only for GET to preserve POST data)
+RewriteCond %{REQUEST_METHOD} GET
+RewriteCond %{THE_REQUEST} ^[A-Z]{3,}\s([^.]+)\.php [NC]
+RewriteRule ^ %1 [R=301,L,QSA]
+
+# Redirect sitemap.xml to dynamic sitemap.php
+RewriteRule ^sitemap\.xml$ sitemap.php [L]
+
+# Serve public, UUID-style product and order URLs before the generic extensionless PHP rewrite.
+RewriteRule ^products/([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})$ product.php?code=$1 [L,QSA]
+RewriteRule ^order_success/([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})$ order_success.php?code=$1 [L,QSA]
+RewriteRule ^order_track/([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})$ order_track.php?code=$1 [L,QSA]
+
+# Internally rewrite extensionless requests to .php files
+RewriteCond %{REQUEST_FILENAME} !-d
+RewriteCond %{REQUEST_FILENAME}.php -f
+RewriteRule ^(.*)$ $1.php [L,QSA]
+
+# Gzip compression
+<IfModule mod_deflate.c>
+  AddOutputFilterByType DEFLATE text/html text/plain text/xml text/css application/javascript application/json
+</IfModule>
+
+# WebP MIME Type and delivery negotiation
+<IfModule mod_mime.c>
+  AddType image/webp .webp
+</IfModule>
+
+<IfModule mod_rewrite.c>
+  # Transparently serve .webp if browser supports it and {filename}.webp exists
+  RewriteCond %{HTTP_ACCEPT} image/webp
+  RewriteCond %{DOCUMENT_ROOT}/uploads/$1.webp -f [OR]
+  RewriteCond %{REQUEST_FILENAME}\.webp -f
+  RewriteRule ^uploads/(.+)\.(jpe?g|png)$ uploads/$1.webp [T=image/webp,E=accept:1,L]
+</IfModule>
+
+<IfModule mod_headers.c>
+  # Signal to caches that responses vary by client WebP acceptance
+  <FilesMatch "\.(jpe?g|png|webp)$">
+    Header append Vary Accept
+    Header set Cache-Control "max-age=31536000, public, immutable"
+  </FilesMatch>
+</IfModule>
+
+# Browser Caching
+<IfModule mod_expires.c>
+  ExpiresActive On
+  ExpiresByType image/webp "access plus 1 year"
+  ExpiresByType image/jpg "access plus 1 year"
+  ExpiresByType image/jpeg "access plus 1 year"
+  ExpiresByType image/gif "access plus 1 year"
+  ExpiresByType image/png "access plus 1 year"
+  ExpiresByType image/svg+xml "access plus 1 year"
+  ExpiresByType image/x-icon "access plus 1 year"
+  ExpiresByType text/css "access plus 1 month"
+  ExpiresByType application/pdf "access plus 1 month"
+  ExpiresByType application/javascript "access plus 1 month"
+  ExpiresByType application/x-javascript "access plus 1 month"
+  ExpiresDefault "access plus 7 days"
+</IfModule>

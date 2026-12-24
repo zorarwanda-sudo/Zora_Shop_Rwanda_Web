@@ -1,0 +1,22 @@
+# Environment & Secret Configurations
+.env
+.env.*
+!.env.example
+.*env
+
+# Temporary files, logs & debug scripts
+*.log
+error_log
+scratch/
+uploads/profile_*
+
+# Operating System files
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Editor / IDE configuration
+.vscode/
+.idea/
+*.sublime-project
+*.sublime-workspace
