@@ -485,7 +485,7 @@ export function Header() {
                         {user.first_name}
                       </span>
                     </button>
-                    <ul className={`dropdown-menu dropdown-menu-end shadow border-0 ${userMenuOpen ? 'show' : ''}`} aria-labelledby="userMenuDropdown" style={{ background: 'var(--card)' }}>
+                    <ul className={`dropdown-menu dropdown-menu-end shadow legacy-user-menu ${userMenuOpen ? 'show' : ''}`} aria-labelledby="userMenuDropdown">
                       <li>
                         <div className="dropdown-item-text small text-muted">
                           {t('signed_in_as')} <strong>{user.email}</strong>
