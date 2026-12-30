@@ -199,6 +199,7 @@ export interface Coupon {
   usage_limit?: number | null;
   used_count: number;
   is_active: boolean;
+  allowed_emails?: string[] | null;
 }
 
 export interface DeliveryMethod {

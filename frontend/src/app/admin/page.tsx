@@ -2,6 +2,7 @@
 
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
+import Swal from 'sweetalert2';
 import {
   Chart as ChartJS,
   CategoryScale,
@@ -60,8 +61,11 @@ function statusColor(status: string): string {
 export default function AdminDashboardPage() {
   const [stats, setStats] = useState<DashboardStats | null>(null);
   const [loading, setLoading] = useState(true);
+  const [selectedOrderIds, setSelectedOrderIds] = useState<number[]>([]);
+  const [deletingOrders, setDeletingOrders] = useState(false);
 
-  useEffect(() => {
+  const loadStats = () => {
+    setLoading(true);
     fetch('/api/admin/stats')
       .then(res => res.json())
       .then(data => {
@@ -69,7 +73,52 @@ export default function AdminDashboardPage() {
       })
       .catch(err => console.error('Failed to load stats:', err))
       .finally(() => setLoading(false));
+  };
+
+  useEffect(() => {
+    loadStats();
   }, []);
+
+  const recentOrders = stats?.recentOrders || [];
+  const allRecentSelected = recentOrders.length > 0 && recentOrders.every(o => selectedOrderIds.includes(o.id));
+  const toggleAllRecent = (checked: boolean) => setSelectedOrderIds(checked ? recentOrders.map(o => o.id) : []);
+  const toggleOneRecent = (id: number) =>
+    setSelectedOrderIds(prev => (prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]));
+
+  const handleBulkTrashRecent = async () => {
+    if (!selectedOrderIds.length) return;
+    const confirm = await Swal.fire({
+      title: `Move ${selectedOrderIds.length} selected order${selectedOrderIds.length === 1 ? '' : 's'} to Trash?`,
+      icon: 'warning',
+      showCancelButton: true,
+      confirmButtonColor: '#dc3545',
+      confirmButtonText: 'Move to Trash',
+      reverseButtons: true,
+    });
+    if (!confirm.isConfirmed) return;
+
+    setDeletingOrders(true);
+    try {
+      const results = await Promise.all(
+        selectedOrderIds.map(id => fetch(`/api/orders/${id}`, { method: 'DELETE' }).then(r => r.json()).catch(() => null))
+      );
+      const okCount = results.filter(r => r?.status === 'success').length;
+      setSelectedOrderIds([]);
+      Swal.fire({
+        toast: true,
+        position: 'top-end',
+        icon: 'success',
+        title: `Moved ${okCount} order(s) to Trash`,
+        timer: 1600,
+        showConfirmButton: false,
+      });
+      loadStats();
+    } catch {
+      Swal.fire('Error', 'Unable to move selected orders to Trash.', 'error');
+    } finally {
+      setDeletingOrders(false);
+    }
+  };
 
   const chartLabels = stats?.salesChart?.labels || ['Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep'];
   const chartValues = stats?.salesChart?.data || [0, 0, 0, 0, 0, stats?.totalRevenue || 0];
@@ -254,10 +303,39 @@ export default function AdminDashboardPage() {
               </div>
             </div>
 
+            {selectedOrderIds.length > 0 && (
+              <div className="bulk-action-bar d-flex align-items-center justify-content-between p-2 px-3 mb-2 rounded-3 shadow-sm">
+                <span className="fw-bold small">{selectedOrderIds.length} order(s) selected</span>
+                <div className="d-flex align-items-center gap-2">
+                  <button type="button" className="btn btn-sm btn-outline-secondary rounded-pill px-3" onClick={() => setSelectedOrderIds([])}>
+                    Clear
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-danger rounded-pill px-3"
+                    disabled={deletingOrders}
+                    onClick={() => void handleBulkTrashRecent()}
+                  >
+                    <i className="fas fa-trash-alt me-1"></i> {deletingOrders ? 'Moving...' : 'Delete Selected'}
+                  </button>
+                </div>
+              </div>
+            )}
+
             <div className="dash-table-wrap">
               <table className="table dash-table align-middle mb-0">
                 <thead>
                   <tr>
+                    <th style={{ width: '38px' }}>
+                      <input
+                        type="checkbox"
+                        className="form-check-input"
+                        checked={allRecentSelected}
+                        onChange={(e) => toggleAllRecent(e.target.checked)}
+                        title="Select All"
+                        aria-label="Select all recent orders"
+                      />
+                    </th>
                     <th style={{ width: '52px' }}>No</th>
                     <th>Order ID</th>
                     <th>Date</th>
@@ -272,6 +350,15 @@ export default function AdminDashboardPage() {
                       const col = statusColor(order.status);
                       return (
                         <tr key={order.id}>
+                          <td>
+                            <input
+                              type="checkbox"
+                              className="form-check-input"
+                              checked={selectedOrderIds.includes(order.id)}
+                              onChange={() => toggleOneRecent(order.id)}
+                              aria-label={`Select order ${code}`}
+                            />
+                          </td>
                           <td><span className="dash-no-pill">{String(idx + 1).padStart(2, '0')}</span></td>
                           <td>
                             <Link href={`/admin/orders?order_id=${order.id}`} className="dash-order-chip">
@@ -295,7 +382,7 @@ export default function AdminDashboardPage() {
                       );
                     })
                   ) : (
-                    <tr><td colSpan={5} className="text-center py-4 text-muted">No orders found.</td></tr>
+                    <tr><td colSpan={6} className="text-center py-4 text-muted">No orders found.</td></tr>
                   )}
                 </tbody>
               </table>
@@ -448,10 +535,39 @@ export default function AdminDashboardPage() {
                 View All
               </Link>
             </div>
+            {selectedOrderIds.length > 0 && (
+              <div className="bulk-action-bar d-flex align-items-center justify-content-between p-2 px-3 mb-2 rounded-3 shadow-sm">
+                <span className="fw-bold small">{selectedOrderIds.length} order(s) selected</span>
+                <div className="d-flex align-items-center gap-2">
+                  <button type="button" className="btn btn-sm btn-outline-secondary rounded-pill px-3" onClick={() => setSelectedOrderIds([])}>
+                    Clear
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-danger rounded-pill px-3"
+                    disabled={deletingOrders}
+                    onClick={() => void handleBulkTrashRecent()}
+                  >
+                    <i className="fas fa-trash-alt me-1"></i> {deletingOrders ? 'Moving...' : 'Delete Selected'}
+                  </button>
+                </div>
+              </div>
+            )}
+
             <div className="dash-table-wrap">
               <table className="table dash-table align-middle mb-0">
                 <thead>
                   <tr>
+                    <th style={{ width: '38px' }}>
+                      <input
+                        type="checkbox"
+                        className="form-check-input"
+                        checked={allRecentSelected}
+                        onChange={(e) => toggleAllRecent(e.target.checked)}
+                        title="Select All"
+                        aria-label="Select all recent orders"
+                      />
+                    </th>
                     <th style={{ width: '52px' }}>No</th>
                     <th>Customer</th>
                     <th>Email</th>

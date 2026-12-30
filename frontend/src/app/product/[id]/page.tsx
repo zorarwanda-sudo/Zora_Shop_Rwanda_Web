@@ -68,11 +68,29 @@ export default function ProductDetailPage({ params }: { params: Promise<{ id: st
           setActiveImage(p.image);
 
           if (p.category_id) {
-            fetch(`/api/products?categoryId=${p.category_id}&limit=5&sort=id_asc&availableOnly=true`)
+            fetch(`/api/products?categoryId=${p.category_id}&limit=6&sort=id_asc&availableOnly=true`)
+              .then(r => r.json())
+              .then(async relData => {
+                const sameCat: Product[] = relData.status === 'success' && Array.isArray(relData.products)
+                  ? relData.products.filter((item: Product) => item.id !== p.id)
+                  : [];
+                if (sameCat.length >= 5) {
+                  setRelatedProducts(sameCat.slice(0, 5));
+                  return;
+                }
+                const fallbackRes = await fetch('/api/products?limit=10&availableOnly=true').then(r => r.json()).catch(() => null);
+                const extras: Product[] = fallbackRes?.status === 'success' && Array.isArray(fallbackRes.products)
+                  ? fallbackRes.products.filter((item: Product) => item.id !== p.id && !sameCat.some(sc => sc.id === item.id))
+                  : [];
+                setRelatedProducts([...sameCat, ...extras].slice(0, 5));
+              })
+              .catch(() => {});
+          } else {
+            fetch('/api/products?limit=6&availableOnly=true')
               .then(r => r.json())
               .then(relData => {
                 if (relData.status === 'success' && Array.isArray(relData.products)) {
-                  setRelatedProducts(relData.products.filter((item: Product) => item.id !== p.id).slice(0, 4));
+                  setRelatedProducts(relData.products.filter((item: Product) => item.id !== p.id).slice(0, 5));
                 }
               })
               .catch(() => {});
@@ -984,7 +1002,7 @@ export default function ProductDetailPage({ params }: { params: Promise<{ id: st
             </div>
             <div className="row g-3 g-md-4">
               {relatedProducts.map(rp => (
-                <div key={rp.id} className="col-6 col-sm-6 col-md-4 col-lg-3">
+                <div key={rp.id} className="col-6 col-sm-6 col-md-4 col-5th">
                   <ProductCard
                     product={rp}
                     storeOrderStatus={settings.store_order_status}

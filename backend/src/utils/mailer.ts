@@ -1063,6 +1063,9 @@ export interface PromotionEmailInput {
   title: string;
   message: string;
   badge_text?: string | null;
+  apply_all_products?: boolean;
+  image_product_ids?: number[];
+  locked_to_email?: string | null;
   coupon: PromotionCouponEmailData;
   products?: Array<{
     id: number;
@@ -1092,18 +1095,50 @@ export function buildPromotionEmailPayload(input: PromotionEmailInput): EmailPay
   const minSpend = Number(coupon.min_spend || 0);
   const expiryLabel = coupon.expiry_date ? formatKigaliDate(coupon.expiry_date) : 'No expiration date';
   const badge = String(input.badge_text || 'EXCLUSIVE PROMOTION').trim().toUpperCase();
+  const applyAllProducts = Boolean(input.apply_all_products);
+  const lockedEmail = input.locked_to_email ? String(input.locked_to_email).trim().toLowerCase() : '';
 
-  const targetLink = coupon.product_id
+  const targetLink = !applyAllProducts && coupon.product_id
     ? `${getProductPublicUrl(coupon.product_id)}?coupon=${encodeURIComponent(code)}`
     : `${baseUrl}/shop?coupon=${encodeURIComponent(code)}`;
 
-  const products = Array.isArray(input.products) ? input.products : [];
-  const productCardsHtml = products.length
+  const products = applyAllProducts ? [] : (Array.isArray(input.products) ? input.products : []);
+  // Enforce strictly fewer than 3 product images (max 2) in the email.
+  // Any remaining selected products render as clickable product names only (no images).
+  const preferredImageIds = new Set(
+    (Array.isArray(input.image_product_ids) ? input.image_product_ids : [])
+      .map(Number)
+      .filter(n => Number.isSafeInteger(n) && n > 0)
+      .slice(0, 2)
+  );
+
+  const imageProducts: typeof products = [];
+  const nameOnlyProducts: typeof products = [];
+
+  if (preferredImageIds.size > 0) {
+    for (const prod of products) {
+      if (preferredImageIds.has(Number(prod.id)) && imageProducts.length < 2) {
+        imageProducts.push(prod);
+      } else {
+        nameOnlyProducts.push(prod);
+      }
+    }
+  } else {
+    for (const prod of products) {
+      if (imageProducts.length < 2) {
+        imageProducts.push(prod);
+      } else {
+        nameOnlyProducts.push(prod);
+      }
+    }
+  }
+
+  const imageCardsHtml = imageProducts.length
     ? `
       <div style="font-size:12px;font-weight:800;text-transform:uppercase;letter-spacing:0.7px;color:#02387e;margin:20px 0 10px;">
-        Featured Product${products.length === 1 ? '' : `s (${products.length})`}
+        Featured Product${imageProducts.length === 1 ? '' : `s (${imageProducts.length})`}
       </div>
-      ${products
+      ${imageProducts
         .map((prod, idx) => {
           const price = Number(prod.price || 0);
           const disc = prod.discount_price && Number(prod.discount_price) > 0 && Number(prod.discount_price) < price
@@ -1144,6 +1179,45 @@ export function buildPromotionEmailPayload(input: PromotionEmailInput): EmailPay
         .join('')}`
     : '';
 
+  const nameOnlyListHtml = nameOnlyProducts.length
+    ? `
+      <div style="margin:14px 0 8px;padding:12px 15px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;">
+        <div style="font-size:11.5px;font-weight:800;text-transform:uppercase;letter-spacing:0.6px;color:#02387e;margin-bottom:8px;">
+          ${imageProducts.length > 0 ? 'More Eligible Products' : 'Eligible Products'} (${nameOnlyProducts.length})
+        </div>
+        <ul style="margin:0;padding-left:18px;font-size:13px;color:#334155;line-height:1.7;">
+          ${nameOnlyProducts
+            .map(prod => {
+              const link = `${getProductPublicUrl(prod.id)}?coupon=${encodeURIComponent(code)}`;
+              return `<li><a href="${escapeHtml(link)}" style="color:#02387e;font-weight:700;text-decoration:none;">${escapeHtml(prod.name)}</a></li>`;
+            })
+            .join('')}
+        </ul>
+      </div>`
+    : '';
+
+  const appliesToLabel = applyAllProducts
+    ? 'All Store Products'
+    : products.length > 0
+      ? products.length === 1
+        ? products[0].name
+        : `${products.length} Selected Products`
+      : coupon.product_id
+        ? (coupon.product_name || `Selected Product #${coupon.product_id}`)
+        : 'All Store Products';
+
+  const productCardsHtml = applyAllProducts
+    ? `<div style="margin:14px 0;padding:11px 14px;background:#ecfdf5;border:1px solid #a7f3d0;border-left:4px solid #059669;border-radius:8px;font-size:13px;color:#065f46;font-weight:600;">
+         &#10003; This promotion applies to <strong>ALL products</strong> in Zora Shop Rwanda.
+       </div>`
+    : `${imageCardsHtml}${nameOnlyListHtml}`;
+
+  const lockedNoticeHtml = lockedEmail
+    ? `<div style="margin-top:10px;padding:7px 12px;background:#fff7ed;border:1px solid #fed7aa;border-radius:8px;font-size:11.5px;color:#9a3412;display:inline-block;">
+         &#128274; Personal coupon locked to <strong>${escapeHtml(lockedEmail)}</strong> &mdash; valid only for this email address.
+       </div>`
+    : '';
+
   const html = buildBrandedEmailTemplate({
     title: input.title,
     greeting: (input.recipientName || '').trim() || 'Valued Customer',
@@ -1172,9 +1246,10 @@ export function buildPromotionEmailPayload(input: PromotionEmailInput): EmailPay
             </div>
             <div style="font-size:12.5px;color:#475569;line-height:1.6;">
               ${minSpend > 0 ? `<strong>Minimum Spend:</strong> ${escapeHtml(formatRwf(minSpend))}<br>` : ''}
-              <strong>Applies To:</strong> ${coupon.product_id ? escapeHtml(coupon.product_name || `Selected Product #${coupon.product_id}`) : 'All Store Products'}<br>
+              <strong>Applies To:</strong> ${escapeHtml(appliesToLabel)}<br>
               <strong>Valid Until:</strong> ${escapeHtml(expiryLabel)}
             </div>
+            ${lockedNoticeHtml}
           </td>
         </tr>
       </table>
@@ -1183,7 +1258,9 @@ export function buildPromotionEmailPayload(input: PromotionEmailInput): EmailPay
     `,
     ctaText: `Use Coupon ${code}`,
     ctaLink: targetLink,
-    subNote: `Enter code <strong>${escapeHtml(code)}</strong> at your cart or checkout to claim this promotion before it expires.`,
+    subNote: lockedEmail
+      ? `Enter code <strong>${escapeHtml(code)}</strong> at your cart or checkout using email <strong>${escapeHtml(lockedEmail)}</strong> to claim this promotion before it expires.`
+      : `Enter code <strong>${escapeHtml(code)}</strong> at your cart or checkout to claim this promotion before it expires.`,
   });
 
   return {

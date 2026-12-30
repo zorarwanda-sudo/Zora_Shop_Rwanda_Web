@@ -6871,7 +6871,7 @@ textarea.form-input-styled {
 }
 .auth-password-toggle {
   position: absolute;
-  right: 0.85rem;
+  right: 0.6rem;
   top: 50%;
   transform: translateY(-50%);
   border: 0;
@@ -6879,9 +6879,18 @@ textarea.form-input-styled {
   color: var(--text3);
   cursor: pointer;
   padding: 0;
+  width: 32px;
+  height: 32px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  line-height: 1;
+  transition: color 0.15s ease, background-color 0.15s ease;
 }
 .auth-password-toggle:hover {
   color: var(--text);
+  background-color: rgba(100, 116, 139, 0.12);
 }
 .auth-forgot-link {
   color: var(--accent) !important;
@@ -10544,6 +10553,118 @@ select.zora-select-open:focus {
   .product-detail-pill-btn.is-buy {
     flex: 1 1 140px;
   }
+}
+
+/* ===== Global Input Validation Design (Light & Dark Mode) ===== */
+@keyframes zoraInputShake {
+  0%, 100% { transform: translateX(0); }
+  20%, 60% { transform: translateX(-4px); }
+  40%, 80% { transform: translateX(4px); }
+}
+
+@keyframes zoraMsgSlideIn {
+  from { opacity: 0; transform: translateY(-4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.zora-shake {
+  animation: zoraInputShake 0.32s ease-in-out;
+}
+
+.zora-invalid,
+.form-control.is-invalid,
+.form-select.is-invalid,
+.form-input.is-invalid,
+.form-input-styled.is-invalid,
+.form-select-custom.is-invalid {
+  border-color: #ef4444 !important;
+  box-shadow: 0 0 0 3px rgba(239, 68, 68, 0.14) !important;
+  background-color: rgba(239, 68, 68, 0.03) !important;
+}
+
+.zora-valid,
+.form-control.is-valid,
+.form-select.is-valid,
+.form-input.is-valid,
+.form-input-styled.is-valid,
+.form-select-custom.is-valid {
+  border-color: #10b981 !important;
+  box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.12) !important;
+}
+
+[data-theme="dark"] .zora-invalid,
+[data-theme="dark"] .form-control.is-invalid,
+[data-theme="dark"] .form-select.is-invalid,
+[data-theme="dark"] .form-input.is-invalid,
+[data-theme="dark"] .form-input-styled.is-invalid,
+[data-theme="dark"] .form-select-custom.is-invalid {
+  border-color: #f87171 !important;
+  background-color: rgba(239, 68, 68, 0.1) !important;
+  box-shadow: 0 0 0 3px rgba(248, 113, 113, 0.18) !important;
+}
+
+[data-theme="dark"] .zora-valid,
+[data-theme="dark"] .form-control.is-valid,
+[data-theme="dark"] .form-select.is-valid,
+[data-theme="dark"] .form-input.is-valid,
+[data-theme="dark"] .form-input-styled.is-valid,
+[data-theme="dark"] .form-select-custom.is-valid {
+  border-color: #34d399 !important;
+  box-shadow: 0 0 0 3px rgba(52, 211, 153, 0.16) !important;
+}
+
+.zora-validation-msg,
+.is-invalid ~ .invalid-feedback,
+.input-group:has(.is-invalid) + .invalid-feedback,
+.was-validated :invalid ~ .invalid-feedback,
+.invalid-feedback.d-block {
+  display: flex !important;
+  align-items: flex-start;
+  gap: 6px;
+  margin-top: 6px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(239, 68, 68, 0.25);
+  border-left: 3px solid #ef4444;
+  background: #fef2f2;
+  color: #b91c1c !important;
+  font-size: 0.76rem;
+  font-weight: 600;
+  line-height: 1.35;
+  animation: zoraMsgSlideIn 0.18s ease-out;
+}
+
+.zora-validation-msg i {
+  margin-top: 1px;
+  flex-shrink: 0;
+  font-size: 0.8rem;
+  color: #dc2626;
+}
+
+[data-theme="dark"] .zora-validation-msg,
+[data-theme="dark"] .invalid-feedback {
+  background: rgba(239, 68, 68, 0.14);
+  border-color: rgba(248, 113, 113, 0.3);
+  border-left-color: #f87171;
+  color: #fca5a5 !important;
+}
+
+[data-theme="dark"] .zora-validation-msg i {
+  color: #f87171;
+}
+
+.valid-feedback {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 5px;
+  color: #059669 !important;
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+[data-theme="dark"] .valid-feedback {
+  color: #34d399 !important;
 }
 
 

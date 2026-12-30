@@ -31,7 +31,11 @@ router.get('/', async (req: Request, res: Response) => {
           productSubtotals[productId] = productSubtotal;
         }
       }
-      const result = await validateCoupon(code, subtotal, productSubtotals);
+      const sessionUser = await getSessionUser(req);
+      const emailParam = typeof req.query.email === 'string' && req.query.email.trim()
+        ? req.query.email.trim()
+        : (sessionUser?.email || '');
+      const result = await validateCoupon(code, subtotal, productSubtotals, emailParam);
       return res.json(result);
     }
 
@@ -53,7 +57,11 @@ router.post('/validate', async (req: Request, res: Response) => {
     const productSubtotals = req.body?.product_subtotals && typeof req.body.product_subtotals === 'object'
       ? req.body.product_subtotals
       : {};
-    const result = await validateCoupon(code, subtotal, productSubtotals);
+    const sessionUser = await getSessionUser(req);
+    const emailParam = typeof req.body?.email === 'string' && req.body.email.trim()
+      ? req.body.email.trim()
+      : (sessionUser?.email || '');
+    const result = await validateCoupon(code, subtotal, productSubtotals, emailParam);
     return res.json(result);
   } catch (err: any) {
     return res.status(500).json({ status: 'error', message: err.message });

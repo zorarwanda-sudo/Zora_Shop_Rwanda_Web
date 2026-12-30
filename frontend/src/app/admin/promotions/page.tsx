@@ -32,6 +32,9 @@ interface PromotionRow {
   coupon_product_id?: number | null;
   coupon_product_name?: string | null;
   product_ids?: number[];
+  image_product_ids?: number[];
+  apply_all_products?: boolean;
+  restrict_to_recipients?: boolean;
   target_mode: 'selected' | 'all';
   recipient_user_ids?: number[];
   recipient_count: number;
@@ -84,6 +87,8 @@ export default function AdminPromotionsPage() {
   const [customers, setCustomers] = useState<CustomerRow[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
   const [loading, setLoading] = useState(true);
+  const [selectedPromoIds, setSelectedPromoIds] = useState<number[]>([]);
+  const [deletingBulkPromos, setDeletingBulkPromos] = useState(false);
 
   // Create modal state
   const [modalOpen, setModalOpen] = useState(false);
@@ -95,6 +100,8 @@ export default function AdminPromotionsPage() {
   const [selectedCustomerIds, setSelectedCustomerIds] = useState<number[]>([]);
   const [customerSearch, setCustomerSearch] = useState('');
   const [selectedProductIds, setSelectedProductIds] = useState<number[]>([]);
+  const [imageProductIds, setImageProductIds] = useState<number[]>([]);
+  const [applyAllProducts, setApplyAllProducts] = useState(true);
   const [productSearch, setProductSearch] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
@@ -188,7 +195,15 @@ export default function AdminPromotionsPage() {
     setTargetMode('selected');
     setSelectedCustomerIds([]);
     setCustomerSearch('');
-    setSelectedProductIds(firstActive?.product_id ? [Number(firstActive.product_id)] : []);
+    if (firstActive?.product_id) {
+      setApplyAllProducts(false);
+      setSelectedProductIds([Number(firstActive.product_id)]);
+      setImageProductIds([Number(firstActive.product_id)]);
+    } else {
+      setApplyAllProducts(true);
+      setSelectedProductIds([]);
+      setImageProductIds([]);
+    }
     setProductSearch('');
     setModalOpen(true);
   };
@@ -197,7 +212,13 @@ export default function AdminPromotionsPage() {
     setSelectedCouponId(val);
     const chosen = coupons.find(c => String(c.id) === val);
     if (chosen?.product_id) {
-      setSelectedProductIds(prev => (prev.includes(Number(chosen.product_id)) ? prev : [Number(chosen.product_id), ...prev]));
+      const pid = Number(chosen.product_id);
+      setApplyAllProducts(false);
+      setSelectedProductIds(prev => (prev.includes(pid) ? prev : [pid, ...prev]));
+      setImageProductIds(prev => {
+        if (prev.includes(pid)) return prev;
+        return prev.length < 2 ? [...prev, pid] : prev;
+      });
     }
   };
 
@@ -211,7 +232,33 @@ export default function AdminPromotionsPage() {
   };
 
   const toggleProduct = (id: number) => {
-    setSelectedProductIds(prev => (prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]));
+    setSelectedProductIds(prev => {
+      if (prev.includes(id)) {
+        setImageProductIds(imgs => imgs.filter(x => x !== id));
+        return prev.filter(x => x !== id);
+      }
+      setImageProductIds(imgs => (imgs.length < 2 && !imgs.includes(id) ? [...imgs, id] : imgs));
+      return [...prev, id];
+    });
+  };
+
+  const toggleImageProduct = (id: number) => {
+    setImageProductIds(prev => {
+      if (prev.includes(id)) return prev.filter(x => x !== id);
+      if (prev.length >= 2) {
+        Swal.fire({
+          toast: true,
+          position: 'top-end',
+          icon: 'info',
+          title: 'Max 2 product images (< 3) allowed per email',
+          text: 'Other selected products are sent by name only.',
+          timer: 2600,
+          showConfirmButton: false,
+        });
+        return prev;
+      }
+      return [...prev, id];
+    });
   };
 
   const handleSavePromotion = async (sendNow: boolean) => {
@@ -260,7 +307,9 @@ export default function AdminPromotionsPage() {
           badge_text: badgeText.trim() || 'EXCLUSIVE PROMOTION',
           message: message.trim(),
           coupon_id: selectedCoupon.id,
-          product_ids: selectedProductIds,
+          apply_all_products: applyAllProducts,
+          product_ids: applyAllProducts ? [] : selectedProductIds,
+          image_product_ids: applyAllProducts ? [] : imageProductIds,
           target_mode: targetMode,
           recipient_user_ids: targetMode === 'selected' ? selectedCustomerIds : [],
           send_now: sendNow,
@@ -354,6 +403,59 @@ export default function AdminPromotionsPage() {
   };
 
   const promoPager = usePagination(promotions, 12);
+  const visiblePromoIds = promoPager.paginatedItems.map(p => p.id);
+  const allVisiblePromosSelected = visiblePromoIds.length > 0 && visiblePromoIds.every(id => selectedPromoIds.includes(id));
+
+  const toggleAllVisiblePromos = (checked: boolean) => {
+    setSelectedPromoIds(prev => checked
+      ? Array.from(new Set([...prev, ...visiblePromoIds]))
+      : prev.filter(id => !visiblePromoIds.includes(id))
+    );
+  };
+
+  const toggleOnePromo = (id: number) => {
+    setSelectedPromoIds(prev => (prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]));
+  };
+
+  const handleBulkDeletePromos = async () => {
+    if (!selectedPromoIds.length) return;
+    const confirm = await Swal.fire({
+      title: `Delete ${selectedPromoIds.length} selected promotion${selectedPromoIds.length === 1 ? '' : 's'}?`,
+      text: 'The selected promotions will be removed from your history.',
+      icon: 'warning',
+      showCancelButton: true,
+      confirmButtonColor: '#dc3545',
+      confirmButtonText: 'Delete Selected',
+      reverseButtons: true,
+    });
+    if (!confirm.isConfirmed) return;
+
+    setDeletingBulkPromos(true);
+    try {
+      const results = await Promise.all(
+        selectedPromoIds.map(id =>
+          fetch(`/api/promotions/${id}`, { method: 'DELETE', credentials: 'include' })
+            .then(r => r.json())
+            .catch(() => null)
+        )
+      );
+      const okCount = results.filter(r => r?.status === 'success').length;
+      setSelectedPromoIds([]);
+      Swal.fire({
+        toast: true,
+        position: 'top-end',
+        icon: 'success',
+        title: `Deleted ${okCount} promotion(s)`,
+        timer: 1600,
+        showConfirmButton: false,
+      });
+      await loadAll();
+    } catch {
+      Swal.fire('Error', 'Unable to delete selected promotions.', 'error');
+    } finally {
+      setDeletingBulkPromos(false);
+    }
+  };
 
   return (
     <div>
@@ -395,12 +497,45 @@ export default function AdminPromotionsPage() {
         </button>
       </div>
 
+      {/* Bulk Action Bar */}
+      {selectedPromoIds.length > 0 && (
+        <div className="bulk-action-bar d-flex align-items-center justify-content-between p-2 px-3 mb-3 rounded-3 shadow-sm">
+          <div className="d-flex align-items-center gap-2">
+            <i className="fas fa-check-square text-primary"></i>
+            <span className="fw-bold small">{selectedPromoIds.length} promotion(s) selected</span>
+          </div>
+          <div className="d-flex align-items-center gap-2">
+            <button type="button" className="btn btn-sm btn-outline-secondary rounded-pill px-3" onClick={() => setSelectedPromoIds([])}>
+              Clear
+            </button>
+            <button
+              type="button"
+              className="btn btn-sm btn-danger rounded-pill px-3"
+              disabled={deletingBulkPromos}
+              onClick={() => void handleBulkDeletePromos()}
+            >
+              <i className="fas fa-trash-alt me-1"></i> {deletingBulkPromos ? 'Deleting...' : 'Delete Selected'}
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Table */}
       <div className="admin-card admin-table-card p-3 p-md-4">
         <div className="table-responsive">
           <table className="table admin-table align-middle mb-0">
             <thead>
               <tr>
+                <th style={{ width: '40px' }}>
+                  <input
+                    type="checkbox"
+                    className="form-check-input"
+                    checked={allVisiblePromosSelected}
+                    onChange={(e) => toggleAllVisiblePromos(e.target.checked)}
+                    title="Select All"
+                    aria-label="Select all promotions"
+                  />
+                </th>
                 <th style={{ width: '48px' }}>No</th>
                 <th>Promotion</th>
                 <th>Connected Coupon</th>
@@ -414,13 +549,13 @@ export default function AdminPromotionsPage() {
             <tbody>
               {loading ? (
                 <tr>
-                  <td colSpan={8} className="text-center py-4 text-muted">
+                  <td colSpan={9} className="text-center py-4 text-muted">
                     <div className="spinner-border spinner-border-sm text-primary me-2"></div> Loading promotions...
                   </td>
                 </tr>
               ) : promotions.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="text-center py-5 text-muted">
+                  <td colSpan={9} className="text-center py-5 text-muted">
                     <i className="fas fa-bullhorn fa-2x mb-2 d-block opacity-50"></i>
                     No promotions created yet. Click <strong>New Promotion</strong> to send a coupon offer to selected customers.
                   </td>
@@ -437,17 +572,34 @@ export default function AdminPromotionsPage() {
                   const rowNo = promoPager.startIndex + i + 1;
                   return (
                     <tr key={promo.id}>
+                      <td>
+                        <input
+                          type="checkbox"
+                          className="form-check-input"
+                          checked={selectedPromoIds.includes(promo.id)}
+                          onChange={() => toggleOnePromo(promo.id)}
+                          aria-label={`Select promotion ${promo.title}`}
+                        />
+                      </td>
                       <td className="text-muted small">{rowNo}</td>
                       <td>
                         <div className="fw-bold" style={{ color: 'var(--text)', fontSize: '0.84rem' }}>{promo.title}</div>
                         <div className="text-muted text-truncate" style={{ maxWidth: '240px', fontSize: '0.73rem' }}>
                           {promo.message}
                         </div>
-                        {Array.isArray(promo.product_ids) && promo.product_ids.length > 0 && (
-                          <span className="badge bg-info bg-opacity-10 text-info mt-1" style={{ fontSize: '0.66rem' }}>
-                            <i className="fas fa-box me-1"></i>{promo.product_ids.length} product{promo.product_ids.length > 1 ? 's' : ''} attached
+                        {promo.apply_all_products ? (
+                          <span className="badge bg-success bg-opacity-10 text-success mt-1" style={{ fontSize: '0.66rem' }}>
+                            <i className="fas fa-globe me-1"></i>All products (no images)
                           </span>
-                        )}
+                        ) : Array.isArray(promo.product_ids) && promo.product_ids.length > 0 ? (
+                          <span className="badge bg-info bg-opacity-10 text-info mt-1" style={{ fontSize: '0.66rem' }}>
+                            <i className="fas fa-box me-1"></i>
+                            {promo.product_ids.length} product{promo.product_ids.length > 1 ? 's' : ''}
+                            {Array.isArray(promo.image_product_ids) && promo.image_product_ids.length > 0
+                              ? ` · ${Math.min(2, promo.image_product_ids.length)} img`
+                              : ' · name only'}
+                          </span>
+                        ) : null}
                       </td>
                       <td>
                         <div className="d-flex flex-column align-items-start gap-1">
@@ -468,8 +620,8 @@ export default function AdminPromotionsPage() {
                             <i className="fas fa-users me-1"></i>All Customers
                           </span>
                         ) : (
-                          <span className="badge bg-secondary bg-opacity-10 text-secondary" style={{ fontSize: '0.72rem' }}>
-                            <i className="fas fa-user-check me-1"></i>{promo.recipient_count || promo.recipient_user_ids?.length || 0} Selected
+                          <span className="badge bg-warning bg-opacity-10 text-warning border border-warning border-opacity-25" style={{ fontSize: '0.7rem' }} title="Coupon locked strictly to these email(s)">
+                            <i className="fas fa-lock me-1"></i>{promo.recipient_count || promo.recipient_user_ids?.length || 0} Email-Locked
                           </span>
                         )}
                       </td>
@@ -658,60 +810,117 @@ export default function AdminPromotionsPage() {
                   )}
                 </div>
 
-                {/* 3. Optional Products with Images */}
+                {/* 3. Applicable Products & Image Rules */}
                 <div className="p-3 rounded-3 border mb-3" style={{ borderColor: 'var(--border)' }}>
-                  <div className="d-flex justify-content-between align-items-center mb-2">
+                  <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
                     <label className="form-label fw-bold small mb-0">
                       <i className="fas fa-box-open text-info me-1"></i>
-                      Attach Product Images (Optional)
+                      Applicable Products &amp; Images
                     </label>
-                    <span className="badge bg-light text-dark border">{selectedProductIds.length} attached</span>
-                  </div>
-                  <input
-                    type="text"
-                    className="form-control form-control-sm mb-2"
-                    placeholder="Search products to attach their image & details..."
-                    value={productSearch}
-                    onChange={e => setProductSearch(e.target.value)}
-                  />
-                  {selectedProductIds.length > 0 && (
-                    <div className="d-flex flex-wrap gap-1 mb-2">
-                      {selectedProductIds.map(pid => {
-                        const p = productMap.get(pid);
-                        if (!p) return null;
-                        return (
-                          <span key={pid} className="badge bg-primary bg-opacity-10 text-primary border border-primary border-opacity-25 d-inline-flex align-items-center gap-1 py-1 px-2">
-                            <img src={imgUrl(p.image)} alt="" style={{ width: '16px', height: '16px', objectFit: 'cover', borderRadius: '3px' }} />
-                            <span className="text-truncate" style={{ maxWidth: '140px' }}>{p.name}</span>
-                            <button
-                              type="button"
-                              className="btn-close ms-1"
-                              style={{ fontSize: '0.5rem' }}
-                              onClick={() => toggleProduct(pid)}
-                              aria-label={`Remove ${p.name}`}
-                            />
-                          </span>
-                        );
-                      })}
+                    <div className="btn-group btn-group-sm" role="group">
+                      <button
+                        type="button"
+                        className={`btn ${applyAllProducts ? 'btn-success' : 'btn-outline-secondary'}`}
+                        onClick={() => setApplyAllProducts(true)}
+                      >
+                        <i className="fas fa-globe me-1"></i> All Products (No Images)
+                      </button>
+                      <button
+                        type="button"
+                        className={`btn ${!applyAllProducts ? 'btn-primary' : 'btn-outline-secondary'}`}
+                        onClick={() => setApplyAllProducts(false)}
+                      >
+                        <i className="fas fa-check-square me-1"></i> Selected ({selectedProductIds.length})
+                      </button>
                     </div>
-                  )}
-                  <div className="d-flex flex-wrap gap-1" style={{ maxHeight: '110px', overflowY: 'auto' }}>
-                    {filteredProducts.map(p => {
-                      const active = selectedProductIds.includes(p.id);
-                      return (
-                        <button
-                          key={p.id}
-                          type="button"
-                          onClick={() => toggleProduct(p.id)}
-                          className={`btn btn-sm d-inline-flex align-items-center gap-1 py-1 px-2 ${active ? 'btn-primary' : 'btn-outline-secondary'}`}
-                          style={{ fontSize: '0.72rem' }}
-                        >
-                          <img src={imgUrl(p.image)} alt="" style={{ width: '18px', height: '18px', objectFit: 'cover', borderRadius: '3px' }} />
-                          <span className="text-truncate" style={{ maxWidth: '140px' }}>{p.name}</span>
-                        </button>
-                      );
-                    })}
                   </div>
+
+                  {applyAllProducts ? (
+                    <div className="alert alert-success small mb-0 py-2">
+                      <i className="fas fa-check-circle me-1"></i>
+                      <strong>All Store Products:</strong> No product images will be attached. The email will clearly show that this promotion coupon applies to <strong>all products</strong>.
+                    </div>
+                  ) : (
+                    <>
+                      <div className="small text-muted mb-2 d-flex flex-wrap justify-content-between align-items-center gap-1">
+                        <span>
+                          Pick up to <strong>2 products (&lt; 3)</strong> to include images in the email; extra selected products are sent as <strong>product name only</strong>.
+                        </span>
+                        <span className="badge bg-light text-dark border">
+                          {imageProductIds.length}/2 images · {Math.max(0, selectedProductIds.length - imageProductIds.length)} name only
+                        </span>
+                      </div>
+
+                      <input
+                        type="text"
+                        className="form-control form-control-sm mb-2"
+                        placeholder="Search products to add to this promotion..."
+                        value={productSearch}
+                        onChange={e => setProductSearch(e.target.value)}
+                      />
+
+                      {selectedProductIds.length > 0 && (
+                        <div className="d-flex flex-wrap gap-1 mb-2">
+                          {selectedProductIds.map(pid => {
+                            const p = productMap.get(pid);
+                            if (!p) return null;
+                            const sendWithImg = imageProductIds.includes(pid);
+                            return (
+                              <span
+                                key={pid}
+                                className={`badge d-inline-flex align-items-center gap-1 py-1 px-2 border ${
+                                  sendWithImg
+                                    ? 'bg-primary bg-opacity-10 text-primary border-primary border-opacity-25'
+                                    : 'bg-light text-dark border-secondary border-opacity-25'
+                                }`}
+                              >
+                                {sendWithImg ? (
+                                  <img src={imgUrl(p.image)} alt="" style={{ width: '16px', height: '16px', objectFit: 'cover', borderRadius: '3px' }} />
+                                ) : (
+                                  <i className="fas fa-font text-muted" style={{ fontSize: '0.65rem' }}></i>
+                                )}
+                                <span className="text-truncate" style={{ maxWidth: '130px' }}>{p.name}</span>
+                                <button
+                                  type="button"
+                                  onClick={() => toggleImageProduct(pid)}
+                                  className={`btn btn-sm py-0 px-1 border-0 ${sendWithImg ? 'text-primary' : 'text-muted'}`}
+                                  style={{ fontSize: '0.62rem', fontWeight: 700 }}
+                                  title={sendWithImg ? 'Click to switch to Name Only' : 'Click to include Image (max 2)'}
+                                >
+                                  {sendWithImg ? 'IMG' : 'TEXT'}
+                                </button>
+                                <button
+                                  type="button"
+                                  className="btn-close ms-1"
+                                  style={{ fontSize: '0.5rem' }}
+                                  onClick={() => toggleProduct(pid)}
+                                  aria-label={`Remove ${p.name}`}
+                                />
+                              </span>
+                            );
+                          })}
+                        </div>
+                      )}
+
+                      <div className="d-flex flex-wrap gap-1" style={{ maxHeight: '115px', overflowY: 'auto' }}>
+                        {filteredProducts.map(p => {
+                          const active = selectedProductIds.includes(p.id);
+                          return (
+                            <button
+                              key={p.id}
+                              type="button"
+                              onClick={() => toggleProduct(p.id)}
+                              className={`btn btn-sm d-inline-flex align-items-center gap-1 py-1 px-2 ${active ? 'btn-primary' : 'btn-outline-secondary'}`}
+                              style={{ fontSize: '0.72rem' }}
+                            >
+                              <img src={imgUrl(p.image)} alt="" style={{ width: '18px', height: '18px', objectFit: 'cover', borderRadius: '3px' }} />
+                              <span className="text-truncate" style={{ maxWidth: '140px' }}>{p.name}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </>
+                  )}
                 </div>
 
                 {/* 4. Select Customers */}
@@ -746,6 +955,10 @@ export default function AdminPromotionsPage() {
                     </div>
                   ) : (
                     <>
+                      <div className="alert alert-warning small mb-2 py-2">
+                        <i className="fas fa-lock me-1"></i>
+                        <strong>Email-Locked Coupon:</strong> Only the selected customer email address(es) below will be allowed to redeem <strong>{selectedCoupon?.code || 'this coupon'}</strong> at cart/checkout.
+                      </div>
                       <div className="d-flex gap-2 mb-2 flex-wrap">
                         <input
                           type="text"

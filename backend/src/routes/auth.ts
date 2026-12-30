@@ -397,16 +397,14 @@ router.post('/forgot-password', async (req: Request, res: Response) => {
       return res.json({
         status: 'success',
         message: sent
-          ? 'If an account exists for that email, a password reset link has been sent to your inbox.'
-          : 'If an account exists for that email, a password reset link has been generated.',
+          ? 'A password reset link has been sent to your email inbox.'
+          : 'A password reset link has been generated for your account.',
         reset_token: !sent && process.env.NODE_ENV !== 'production' ? token : undefined,
       });
     }
-    return res.json({
-      status: 'success',
-      message: isMailConfigured()
-        ? 'If an account exists for that email, a password reset link has been sent to your inbox.'
-        : 'If an account exists for that email, a password reset link has been generated.',
+    return res.status(404).json({
+      status: 'error',
+      message: 'This email address does not exist in our system. No reset link was sent.',
     });
   } catch (err) {
     console.error('Forgot password error:', err);

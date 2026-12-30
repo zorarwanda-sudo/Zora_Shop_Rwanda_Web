@@ -386,9 +386,21 @@ export default function AdminDiscountsPage() {
                       </td>
                       <td className="text-muted fw-bold">{rowNum}</td>
                       <td className="fw-bold">
-                        <span className="badge bg-dark px-3 py-2" style={{ fontSize: '0.82rem', letterSpacing: '0.5px' }}>
-                          {row.code}
-                        </span>
+                        <div className="d-flex flex-column align-items-start gap-1">
+                          <span className="badge bg-dark px-3 py-2" style={{ fontSize: '0.82rem', letterSpacing: '0.5px' }}>
+                            {row.code}
+                          </span>
+                          {Array.isArray(row.allowed_emails) && row.allowed_emails.length > 0 && (
+                            <span
+                              className="badge bg-warning bg-opacity-10 text-warning border border-warning border-opacity-25"
+                              style={{ fontSize: '0.66rem' }}
+                              title={`Restricted to: ${row.allowed_emails.join(', ')}`}
+                            >
+                              <i className="fas fa-lock me-1"></i>
+                              {row.allowed_emails.length} email{row.allowed_emails.length > 1 ? 's' : ''} only
+                            </span>
+                          )}
+                        </div>
                       </td>
                       <td className="text-success fw-bold">
                         {row.discount_type === 'percentage'

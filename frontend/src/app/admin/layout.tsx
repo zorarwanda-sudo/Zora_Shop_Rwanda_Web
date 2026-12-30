@@ -47,7 +47,7 @@ const PAGE_META: Array<{ match: (p: string) => boolean; title: string; icon: str
 export default function AdminLayout({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
-  const { user, role, loading: authLoading, logout } = useAuth();
+  const { user, role, loading: authLoading, isLoggingOut, logout } = useAuth();
   const { theme, toggleTheme } = useTheme();
 
   const [collapsed, setCollapsed] = useState(false);
@@ -108,6 +108,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
   }, []);
 
   useEffect(() => {
+    if (isLoggingOut) return;
     if (!authLoading && dataEntryBlocked) {
       router.replace('/admin/products?error=Access%20denied%20for%20Data%20Entry%20accounts.');
       return;
@@ -147,7 +148,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
         }
       })
       .catch(() => {});
-  }, [pathname, authLoading, isAuthorized, dataEntryBlocked, role, router]);
+  }, [pathname, authLoading, isAuthorized, isLoggingOut, dataEntryBlocked, role, router]);
 
   const toggleSidebarNav = () => {
     if (window.innerWidth < 992) {
@@ -178,7 +179,6 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
     });
     if (result.isConfirmed) {
       await logout();
-      router.replace('/');
     }
   };
 

@@ -141,11 +141,13 @@ export default function CheckoutPage() {
   const [couponMessageType, setCouponMessageType] = useState<'success' | 'error' | ''>('');
   const [applyingCoupon, setApplyingCoupon] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [orderPlaced, setOrderPlaced] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [touchedFields, setTouchedFields] = useState<Record<string, boolean>>({});
   const [showValidationAlert, setShowValidationAlert] = useState(false);
   const locationRequestId = useRef(0);
+  const orderPlacedRef = useRef(false);
 
   useEffect(() => {
     if (!user) return;
@@ -155,10 +157,10 @@ export default function CheckoutPage() {
   }, [user]);
 
   useEffect(() => {
-    if (isReady && cart.length === 0) {
+    if (isReady && cart.length === 0 && !orderPlacedRef.current && !orderPlaced) {
       router.replace('/shop?error=Your+cart+is+empty.');
     }
-  }, [cart.length, isReady, router]);
+  }, [cart.length, isReady, orderPlaced, router]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -331,7 +333,7 @@ export default function CheckoutPage() {
     setCouponMessage('Checking...');
     setCouponMessageType('');
 
-    const result = await applyCouponCode(code);
+    const result = await applyCouponCode(code, customerEmail);
     setCouponMessage(result.message);
     setCouponMessageType(result.success ? 'success' : 'error');
     if (!result.success) {
@@ -443,12 +445,16 @@ export default function CheckoutPage() {
         throw new Error('The order was submitted, but no order number was returned.');
       }
 
+      orderPlacedRef.current = true;
+      setOrderPlaced(true);
       clearCart();
-      router.push(`/order-success/${result.order.order_number}`);
+      router.replace(`/order-success/${encodeURIComponent(result.order.order_number)}`);
     } catch (error) {
       setErrorMsg(getErrorMessage(error, 'Could not place your order. Please try again.'));
     } finally {
-      setSubmitting(false);
+      if (!orderPlacedRef.current) {
+        setSubmitting(false);
+      }
     }
   };
 

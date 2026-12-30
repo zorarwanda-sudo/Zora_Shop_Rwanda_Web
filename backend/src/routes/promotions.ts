@@ -20,6 +20,9 @@ function ensurePromotionsTables() {
           coupon_id INTEGER REFERENCES coupons(id) ON DELETE SET NULL,
           coupon_code VARCHAR(80) NOT NULL,
           product_ids INTEGER[] NOT NULL DEFAULT '{}',
+          image_product_ids INTEGER[] NOT NULL DEFAULT '{}',
+          apply_all_products BOOLEAN NOT NULL DEFAULT FALSE,
+          restrict_to_recipients BOOLEAN NOT NULL DEFAULT TRUE,
           target_mode VARCHAR(20) NOT NULL DEFAULT 'selected',
           recipient_user_ids INTEGER[] NOT NULL DEFAULT '{}',
           recipient_count INTEGER NOT NULL DEFAULT 0,
@@ -31,6 +34,10 @@ function ensurePromotionsTables() {
           sent_at TIMESTAMPTZ
         )
       `);
+      await query(`ALTER TABLE promotions ADD COLUMN IF NOT EXISTS image_product_ids INTEGER[] NOT NULL DEFAULT '{}'`);
+      await query(`ALTER TABLE promotions ADD COLUMN IF NOT EXISTS apply_all_products BOOLEAN NOT NULL DEFAULT FALSE`);
+      await query(`ALTER TABLE promotions ADD COLUMN IF NOT EXISTS restrict_to_recipients BOOLEAN NOT NULL DEFAULT TRUE`);
+      await query(`ALTER TABLE coupons ADD COLUMN IF NOT EXISTS allowed_emails TEXT[]`);
       await query(`
         CREATE TABLE IF NOT EXISTS promotion_recipients (
           id SERIAL PRIMARY KEY,
@@ -71,7 +78,7 @@ async function dispatchPromotion(
             c.code AS live_coupon_code,
             c.discount_type,
             c.discount_value::float AS discount_value,
-            c.min_spend::float AS min_spend,
+            0::float AS min_spend,
             c.expiry_date,
             c.product_id AS coupon_product_id,
             cp.name AS coupon_product_name
@@ -92,18 +99,24 @@ async function dispatchPromotion(
     throw new Error('This promotion is missing a connected coupon.');
   }
 
-  // Gather featured products (union of promo.product_ids and coupon.product_id)
+  const applyAllProducts = Boolean(promo.apply_all_products);
+  // Gather featured products only when NOT set to "All Products"
   const productIdSet = new Set<number>();
-  if (Array.isArray(promo.product_ids)) {
-    for (const id of promo.product_ids) {
-      const n = Number(id);
-      if (Number.isSafeInteger(n) && n > 0) productIdSet.add(n);
+  if (!applyAllProducts) {
+    if (Array.isArray(promo.product_ids)) {
+      for (const id of promo.product_ids) {
+        const n = Number(id);
+        if (Number.isSafeInteger(n) && n > 0) productIdSet.add(n);
+      }
+    }
+    if (promo.coupon_product_id) {
+      productIdSet.add(Number(promo.coupon_product_id));
     }
   }
-  if (promo.coupon_product_id) {
-    productIdSet.add(Number(promo.coupon_product_id));
-  }
   const productIds = Array.from(productIdSet);
+  const imageProductIds: number[] = !applyAllProducts && Array.isArray(promo.image_product_ids)
+    ? promo.image_product_ids.map(Number).filter((n: number) => Number.isSafeInteger(n) && n > 0).slice(0, 2)
+    : [];
 
   let featuredProducts: any[] = [];
   if (productIds.length > 0) {
@@ -158,10 +171,22 @@ async function dispatchPromotion(
     throw new Error('No valid customer email addresses found for the selected recipients.');
   }
 
+  const isRestrictedToSelected = (promo.target_mode === 'selected') || (Array.isArray(overrideRecipientIds) && overrideRecipientIds.length > 0);
+  const allowedEmailsList = recipients.map((r: { email: string }) => r.email.trim().toLowerCase());
+
+  // Lock the connected coupon to ONLY the selected email addresses when sent to selected customers.
+  // Clear restriction if sent to ALL customers.
+  if (promo.coupon_id) {
+    await query(
+      `UPDATE coupons SET allowed_emails = $1 WHERE id = $2`,
+      [isRestrictedToSelected ? allowedEmailsList : null, promo.coupon_id]
+    );
+  }
+
   // Clear previous delivery rows for clean resend tracking
   await query('DELETE FROM promotion_recipients WHERE promotion_id = $1', [promotionId]);
 
-  const encodedProductId = promo.coupon_product_id ? encodePublicProductId(promo.coupon_product_id) : '';
+  const encodedProductId = !applyAllProducts && promo.coupon_product_id ? encodePublicProductId(promo.coupon_product_id) : '';
   const notificationLink = encodedProductId
     ? `/product/${encodedProductId}?coupon=${encodeURIComponent(couponCode)}`
     : `/shop?coupon=${encodeURIComponent(couponCode)}`;
@@ -169,7 +194,7 @@ async function dispatchPromotion(
   const discountSummary = isPct
     ? `${Number(promo.discount_value || 0)}% OFF`
     : `${Math.round(Number(promo.discount_value || 0)).toLocaleString('en-US')} RWF OFF`;
-  const notifMessage = `${promo.title} — Use coupon ${couponCode} (${discountSummary})!`;
+  const notifMessage = `${promo.title} — Use coupon ${couponCode} (${discountSummary})${applyAllProducts ? ' on all products' : ''}!`;
 
   let sentCount = 0;
   let notifiedCount = 0;
@@ -185,6 +210,9 @@ async function dispatchPromotion(
           title: promo.title,
           message: promo.message,
           badge_text: promo.badge_text,
+          apply_all_products: applyAllProducts,
+          image_product_ids: imageProductIds,
+          locked_to_email: isRestrictedToSelected ? rec.email : null,
           coupon: {
             id: promo.coupon_id,
             code: couponCode,
@@ -192,8 +220,8 @@ async function dispatchPromotion(
             discount_value: Number(promo.discount_value || 0),
             min_spend: promo.min_spend ? Number(promo.min_spend) : 0,
             expiry_date: promo.expiry_date || null,
-            product_id: promo.coupon_product_id || null,
-            product_name: promo.coupon_product_name || null,
+            product_id: applyAllProducts ? null : (promo.coupon_product_id || null),
+            product_name: applyAllProducts ? null : (promo.coupon_product_name || null),
           },
           products: featuredProducts,
         });
@@ -263,7 +291,7 @@ router.get('/', async (req: Request, res: Response) => {
              c.code AS live_coupon_code,
              c.discount_type,
              c.discount_value::float AS discount_value,
-             c.min_spend::float AS min_spend,
+             0::float AS min_spend,
              c.expiry_date,
              c.is_active AS coupon_is_active,
              c.product_id AS coupon_product_id,
@@ -298,7 +326,7 @@ router.get('/:id', async (req: Request, res: Response) => {
               c.code AS live_coupon_code,
               c.discount_type,
               c.discount_value::float AS discount_value,
-              c.min_spend::float AS min_spend,
+              0::float AS min_spend,
               c.expiry_date,
               c.is_active AS coupon_is_active,
               c.product_id AS coupon_product_id,
@@ -347,11 +375,20 @@ router.post('/', async (req: Request, res: Response) => {
     const couponId = Number(req.body?.coupon_id);
     const targetMode = req.body?.target_mode === 'all' ? 'all' : 'selected';
     const recipientUserIds: number[] = Array.isArray(req.body?.recipient_user_ids)
-      ? Array.from(new Set(req.body.recipient_user_ids.map(Number).filter((n: number) => Number.isSafeInteger(n) && n > 0)))
+      ? Array.from(new Set<number>(req.body.recipient_user_ids.map(Number).filter((n: number) => Number.isSafeInteger(n) && n > 0)))
       : [];
-    const productIds: number[] = Array.isArray(req.body?.product_ids)
-      ? Array.from(new Set(req.body.product_ids.map(Number).filter((n: number) => Number.isSafeInteger(n) && n > 0)))
-      : [];
+    const applyAllProducts = Boolean(req.body?.apply_all_products);
+    const productIds: number[] = applyAllProducts
+      ? []
+      : Array.isArray(req.body?.product_ids)
+        ? Array.from(new Set<number>(req.body.product_ids.map(Number).filter((n: number) => Number.isSafeInteger(n) && n > 0)))
+        : [];
+    const imageProductIds: number[] = applyAllProducts
+      ? []
+      : Array.isArray(req.body?.image_product_ids)
+        ? Array.from(new Set<number>(req.body.image_product_ids.map(Number).filter((n: number) => Number.isSafeInteger(n) && n > 0 && productIds.includes(n)))).slice(0, 2)
+        : productIds.slice(0, 2);
+    const restrictToRecipients = targetMode === 'selected';
     const sendNow = Boolean(req.body?.send_now);
 
     if (!title || title.length < 2) {
@@ -373,18 +410,19 @@ router.post('/', async (req: Request, res: Response) => {
       return res.status(404).json({ status: 'error', message: 'Selected coupon was not found.' });
     }
 
-    // Automatically link coupon's product if product-scoped
-    if (coupon.product_id && !productIds.includes(Number(coupon.product_id))) {
+    // Automatically link coupon's product only when NOT in "All Products" mode
+    if (!applyAllProducts && coupon.product_id && !productIds.includes(Number(coupon.product_id))) {
       productIds.unshift(Number(coupon.product_id));
     }
 
     const createdByName = `${user.first_name || ''} ${user.last_name || ''}`.trim() || 'Admin';
     const insertRes = await query(
       `INSERT INTO promotions (
-         title, message, badge_text, coupon_id, coupon_code, product_ids,
+         title, message, badge_text, coupon_id, coupon_code, product_ids, image_product_ids,
+         apply_all_products, restrict_to_recipients,
          target_mode, recipient_user_ids, recipient_count, status, created_by, created_by_name
        )
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'draft', $10, $11)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, 'draft', $13, $14)
        RETURNING *`,
       [
         title,
@@ -393,6 +431,9 @@ router.post('/', async (req: Request, res: Response) => {
         coupon.id,
         String(coupon.code).toUpperCase(),
         productIds,
+        imageProductIds,
+        applyAllProducts,
+        restrictToRecipients,
         targetMode,
         recipientUserIds,
         targetMode === 'selected' ? recipientUserIds.length : 0,
@@ -423,7 +464,7 @@ router.post('/', async (req: Request, res: Response) => {
     });
 
     const refreshed = await query(
-      `SELECT pr.*, c.discount_type, c.discount_value::float AS discount_value, c.min_spend::float AS min_spend, c.expiry_date, c.is_active AS coupon_is_active
+      `SELECT pr.*, c.discount_type, c.discount_value::float AS discount_value, 0::float AS min_spend, c.expiry_date, c.is_active AS coupon_is_active
        FROM promotions pr LEFT JOIN coupons c ON c.id = pr.coupon_id WHERE pr.id = $1`,
       [created.id]
     );

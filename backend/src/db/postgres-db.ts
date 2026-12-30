@@ -1,6 +1,7 @@
 import type { PoolClient } from 'pg';
 import { query, getClient } from './postgres';
 import { hashPassword } from '../utils/auth';
+import { deleteUnreferencedUploads, extractImagesFromObject } from '../utils/uploads';
 import {
   Product,
   Category,
@@ -361,6 +362,8 @@ export async function pgGetProductById(id: number): Promise<Product | null> {
 
 export async function pgSaveProduct(product: Partial<Product> & { name: string; price: number }): Promise<Product> {
   if (product.id) {
+    const prevRes = await query('SELECT image FROM products WHERE id = $1', [product.id]);
+    const oldImage = prevRes.rows[0]?.image as string | null | undefined;
     const sql = `
       UPDATE products SET
         category_id = $1,
@@ -420,6 +423,12 @@ export async function pgSaveProduct(product: Partial<Product> & { name: string; 
           );
         }
       }
+    }
+
+    if (oldImage && product.image && oldImage !== product.image) {
+      void deleteUnreferencedUploads([oldImage]).catch(err =>
+        console.error('Old product image cleanup failed:', err)
+      );
     }
 
     return (await pgGetProductById(res.rows[0].id))!;
@@ -569,6 +578,8 @@ export async function pgUpdateProductColor(
   imageId: number,
   updates: { variant_name?: string | null; color_name?: string; sizes?: string | null; price?: number | null; stock?: number | null; image_path?: string }
 ) {
+  const prevRes = await query('SELECT image_path FROM product_images WHERE id = $1', [imageId]);
+  const oldImagePath = prevRes.rows[0]?.image_path as string | null | undefined;
   const res = await query(
     `UPDATE product_images SET
       variant_name = COALESCE($1, variant_name),
@@ -589,6 +600,11 @@ export async function pgUpdateProductColor(
       imageId,
     ]
   );
+  if (res.rows[0] && oldImagePath && updates.image_path && oldImagePath !== updates.image_path) {
+    void deleteUnreferencedUploads([oldImagePath]).catch(err =>
+      console.error('Old variant image cleanup failed:', err)
+    );
+  }
   return res.rows[0] || null;
 }
 
@@ -614,10 +630,17 @@ export async function pgSyncOutOfStockProductStatuses(): Promise<number> {
 }
 
 export async function pgSetPrimaryProductImage(productId: number, imagePath: string) {
+  const prevRes = await query('SELECT image FROM products WHERE id = $1', [productId]);
+  const oldImage = prevRes.rows[0]?.image as string | null | undefined;
   const res = await query(
     'UPDATE products SET image = $1 WHERE id = $2 RETURNING id, image',
     [imagePath, productId]
   );
+  if (res.rows[0] && oldImage && oldImage !== imagePath) {
+    void deleteUnreferencedUploads([oldImage]).catch(err =>
+      console.error('Old primary product image cleanup failed:', err)
+    );
+  }
   return res.rows[0] || null;
 }
 
@@ -640,8 +663,14 @@ export async function pgSyncProductVariations(
   groups: SyncVariationGroup[],
   deletedIds: number[] = []
 ) {
+  const oldImagePaths: string[] = [];
   const validDeleted = deletedIds.map(Number).filter(n => Number.isSafeInteger(n) && n > 0);
   if (validDeleted.length > 0) {
+    const oldDelRes = await query(
+      'SELECT image_path FROM product_images WHERE product_id = $1 AND id = ANY($2::int[])',
+      [productId, validDeleted]
+    );
+    oldDelRes.rows.forEach((r: any) => { if (r.image_path) oldImagePaths.push(r.image_path); });
     await query('DELETE FROM product_images WHERE product_id = $1 AND id = ANY($2::int[])', [productId, validDeleted]);
   }
 
@@ -661,6 +690,13 @@ export async function pgSyncProductVariations(
       const rowId = Number(r.id || 0);
 
       if (Number.isSafeInteger(rowId) && rowId > 0) {
+        const prevRow = await query(
+          'SELECT image_path FROM product_images WHERE id = $1 AND product_id = $2',
+          [rowId, productId]
+        );
+        if (prevRow.rows[0]?.image_path && prevRow.rows[0].image_path !== mainImage) {
+          oldImagePaths.push(prevRow.rows[0].image_path);
+        }
         await query(
           `UPDATE product_images
            SET color_name = $1, sizes = $2, stock = $3, price = $4, image_path = $5, is_gallery = FALSE
@@ -687,6 +723,12 @@ export async function pgSyncProductVariations(
         );
       }
     }
+  }
+
+  if (oldImagePaths.length > 0) {
+    void deleteUnreferencedUploads(oldImagePaths).catch(err =>
+      console.error('Old variation image cleanup failed:', err)
+    );
   }
 }
 
@@ -796,8 +838,16 @@ export async function pgCheckDuplicateProduct(name: string, sku?: string, exclud
 }
 
 export async function pgDeleteProductColor(imageId: number): Promise<boolean> {
+  const prevRes = await query('SELECT image_path FROM product_images WHERE id = $1', [imageId]);
+  const oldImagePath = prevRes.rows[0]?.image_path as string | null | undefined;
   const res = await query('DELETE FROM product_images WHERE id = $1', [imageId]);
-  return (res.rowCount ?? 0) > 0;
+  const deleted = (res.rowCount ?? 0) > 0;
+  if (deleted && oldImagePath) {
+    void deleteUnreferencedUploads([oldImagePath]).catch(err =>
+      console.error('Deleted variant image cleanup failed:', err)
+    );
+  }
+  return deleted;
 }
 
 /* ==================== CATEGORIES ==================== */
@@ -845,6 +895,8 @@ export async function pgGetCategories(): Promise<Category[]> {
 
 export async function pgSaveCategory(category: Partial<Category> & { name: string }): Promise<Category> {
   if (category.id) {
+    const prevRes = await query('SELECT image FROM categories WHERE id = $1', [category.id]);
+    const oldImage = prevRes.rows[0]?.image as string | null | undefined;
     const sql = `
       UPDATE categories 
       SET name = $1, name_en = COALESCE($2, name_en), name_rw = COALESCE($3, name_rw),
@@ -861,6 +913,11 @@ export async function pgSaveCategory(category: Partial<Category> & { name: strin
       category.parent_id ?? null,
       category.id
     ]);
+    if (oldImage && category.image && oldImage !== category.image) {
+      void deleteUnreferencedUploads([oldImage]).catch(err =>
+        console.error('Old category image cleanup failed:', err)
+      );
+    }
     return res.rows[0];
   }
 
@@ -881,8 +938,16 @@ export async function pgSaveCategory(category: Partial<Category> & { name: strin
 }
 
 export async function pgDeleteCategory(id: number): Promise<boolean> {
+  const prevRes = await query('SELECT image FROM categories WHERE id = $1', [id]);
+  const oldImage = prevRes.rows[0]?.image as string | null | undefined;
   const res = await query('DELETE FROM categories WHERE id = $1', [id]);
-  return (res.rowCount ?? 0) > 0;
+  const deleted = (res.rowCount ?? 0) > 0;
+  if (deleted && oldImage) {
+    void deleteUnreferencedUploads([oldImage]).catch(err =>
+      console.error('Deleted category image cleanup failed:', err)
+    );
+  }
+  return deleted;
 }
 
 /* ==================== ORDERS ==================== */
@@ -1379,8 +1444,9 @@ export async function pgCreateOrder(data: OrderCreationData): Promise<Order> {
     let discount = 0;
     const couponCode = String(data.coupon_code || '').trim();
     if (couponCode) {
+      await client.query(`ALTER TABLE coupons ADD COLUMN IF NOT EXISTS allowed_emails TEXT[]`);
       const couponResult = await client.query(
-        `SELECT product_id, discount_type, discount_value::float
+        `SELECT product_id, discount_type, discount_value::float, allowed_emails
          FROM coupons
          WHERE UPPER(code) = UPPER($1) AND is_active = TRUE
            AND (expiry_date IS NULL OR expiry_date > CURRENT_TIMESTAMP)`,
@@ -1388,6 +1454,16 @@ export async function pgCreateOrder(data: OrderCreationData): Promise<Order> {
       );
       const coupon = couponResult.rows[0];
       if (coupon) {
+        const allowedEmails: string[] = Array.isArray(coupon.allowed_emails)
+          ? coupon.allowed_emails.map((e: string) => String(e || '').trim().toLowerCase()).filter(Boolean)
+          : [];
+        const orderEmail = String(data.customer_email || '').trim().toLowerCase();
+        if (allowedEmails.length > 0 && (!orderEmail || !allowedEmails.includes(orderEmail))) {
+          throw new OrderValidationError(
+            'This promotion coupon is locked to specific customer emails and cannot be used with this email address.',
+            403
+          );
+        }
         const eligibleSubtotal = coupon.product_id
           ? calculatedItems.filter(item => Number(item.product_id) === Number(coupon.product_id))
               .reduce((sum, item) => sum + item.quantity * item.price, 0)
@@ -1811,9 +1887,23 @@ function normalizeCouponExpiry(value?: string | null): Date | null {
   return Number.isNaN(d.getTime()) ? null : d;
 }
 
+let couponAllowedEmailsReady: Promise<void> | null = null;
+function ensureCouponAllowedEmailsColumn() {
+  if (!couponAllowedEmailsReady) {
+    couponAllowedEmailsReady = query(
+      `ALTER TABLE coupons ADD COLUMN IF NOT EXISTS allowed_emails TEXT[]`
+    ).then(() => undefined).catch(err => {
+      couponAllowedEmailsReady = null;
+      throw err;
+    });
+  }
+  return couponAllowedEmailsReady;
+}
+
 export async function pgGetCoupons(): Promise<Coupon[]> {
+  await ensureCouponAllowedEmailsColumn();
   const res = await query(
-    `SELECT id, product_id, code, discount_type, discount_value::float, expiry_date, is_active
+    `SELECT id, product_id, code, discount_type, discount_value::float, expiry_date, is_active, allowed_emails
      FROM coupons
      ORDER BY created_at DESC`
   );
@@ -1827,14 +1917,16 @@ export async function pgGetCoupons(): Promise<Coupon[]> {
     expiry_date: r.expiry_date ? new Date(r.expiry_date).toISOString() : null,
     usage_limit: null,
     used_count: 0,
-    is_active: !!r.is_active
+    is_active: !!r.is_active,
+    allowed_emails: Array.isArray(r.allowed_emails) && r.allowed_emails.length > 0 ? r.allowed_emails : null,
   }));
 }
 
 export async function pgValidateCoupon(
   code: string,
   subtotal: number,
-  productSubtotals: Record<number, number> = {}
+  productSubtotals: Record<number, number> = {},
+  customerEmail?: string | null
 ): Promise<{
   valid: boolean;
   discount: number;
@@ -1846,15 +1938,17 @@ export async function pgValidateCoupon(
     discount_value: number;
     product_id: number | null;
     expiry_date: string | null;
+    email_restricted?: boolean;
   };
 }> {
+  await ensureCouponAllowedEmailsColumn();
   const cleanCode = code.trim();
   if (!cleanCode) {
     return { valid: false, discount: 0, message: 'Please enter a promo code.' };
   }
 
   const res = await query(
-    `SELECT id, product_id, code, discount_type, discount_value::float, expiry_date, is_active
+    `SELECT id, product_id, code, discount_type, discount_value::float, expiry_date, is_active, allowed_emails
      FROM coupons
      WHERE UPPER(code) = UPPER($1)
      LIMIT 1`,
@@ -1872,6 +1966,27 @@ export async function pgValidateCoupon(
     const expTime = new Date(coupon.expiry_date).getTime();
     if (!Number.isNaN(expTime) && expTime <= Date.now()) {
       return { valid: false, discount: 0, message: 'This coupon code has expired.' };
+    }
+  }
+
+  const allowedEmails: string[] = Array.isArray(coupon.allowed_emails)
+    ? coupon.allowed_emails.map((e: string) => String(e || '').trim().toLowerCase()).filter(Boolean)
+    : [];
+  if (allowedEmails.length > 0) {
+    const cleanEmail = String(customerEmail || '').trim().toLowerCase();
+    if (!cleanEmail) {
+      return {
+        valid: false,
+        discount: 0,
+        message: 'This promotion coupon is restricted to specific invited emails. Please sign in or enter your email at checkout to verify eligibility.',
+      };
+    }
+    if (!allowedEmails.includes(cleanEmail)) {
+      return {
+        valid: false,
+        discount: 0,
+        message: 'This coupon is only valid for the invited customer email address and cannot be used by other accounts.',
+      };
     }
   }
 
@@ -1905,6 +2020,7 @@ export async function pgValidateCoupon(
       discount_value: rawValue,
       product_id: coupon.product_id ? Number(coupon.product_id) : null,
       expiry_date: coupon.expiry_date ? new Date(coupon.expiry_date).toISOString() : null,
+      email_restricted: allowedEmails.length > 0,
     },
   };
 }
@@ -2653,17 +2769,35 @@ export async function pgRestoreTrashTableItem(trashId: number): Promise<boolean>
 }
 
 export async function pgDeleteTrashTableItem(trashId: number): Promise<boolean> {
+  const prevRes = await query('SELECT payload FROM trash WHERE id = $1', [trashId]);
+  const images = extractImagesFromObject(prevRes.rows[0]?.payload);
   const res = await query('DELETE FROM trash WHERE id = $1', [trashId]);
-  return (res.rowCount ?? 0) > 0;
+  const deleted = (res.rowCount ?? 0) > 0;
+  if (deleted && images.length > 0) {
+    void deleteUnreferencedUploads(images).catch(err =>
+      console.error('Permanent trash item image cleanup failed:', err)
+    );
+  }
+  return deleted;
 }
 
 export async function pgEmptyTrashSection(itemType?: string): Promise<number> {
-  if (itemType && itemType !== 'all') {
-    const res = await query('DELETE FROM trash WHERE item_type = $1', [itemType]);
-    return res.rowCount ?? 0;
+  const prevRes = itemType && itemType !== 'all'
+    ? await query('SELECT payload FROM trash WHERE item_type = $1', [itemType])
+    : await query('SELECT payload FROM trash');
+  const images = prevRes.rows.flatMap((r: any) => extractImagesFromObject(r.payload));
+
+  const res = itemType && itemType !== 'all'
+    ? await query('DELETE FROM trash WHERE item_type = $1', [itemType])
+    : await query('DELETE FROM trash');
+  const count = res.rowCount ?? 0;
+
+  if (count > 0 && images.length > 0) {
+    void deleteUnreferencedUploads(images).catch(err =>
+      console.error('Empty trash image cleanup failed:', err)
+    );
   }
-  const res = await query('DELETE FROM trash');
-  return res.rowCount ?? 0;
+  return count;
 }
 
 /* ==================== ORDER CANCEL WITH ACTOR ==================== */

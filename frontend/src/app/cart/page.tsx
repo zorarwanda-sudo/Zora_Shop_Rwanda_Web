@@ -32,11 +32,11 @@ export default function CartPage() {
   const [storeOrderMessage, setStoreOrderMessage] = useState('Ordering is temporarily disabled.');
 
   useEffect(() => {
-    fetch('/api/products?limit=4')
+    fetch('/api/products?limit=5&availableOnly=true')
       .then(res => res.json())
       .then(data => {
         if (data.status === 'success' && data.products) {
-          setRelatedProducts(data.products);
+          setRelatedProducts(data.products.slice(0, 5));
         }
       })
       .catch(() => {});
@@ -340,9 +340,9 @@ export default function CartPage() {
             <h3 className="section-title mb-4" style={{ fontSize: '1.5rem' }}>
               {t('related_products')}
             </h3>
-            <div className="row g-4">
+            <div className="row g-3 g-md-4">
               {relatedProducts.map(rp => (
-                <div key={rp.id} className="col-md-3 col-6">
+                <div key={rp.id} className="col-6 col-sm-6 col-md-4 col-5th">
                   <ProductCard
                     product={rp}
                     storeOrderStatus={storeOrderStatus === 'disable' ? 'disable' : 'enable'}

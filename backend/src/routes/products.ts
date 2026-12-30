@@ -16,6 +16,7 @@ import {
 import { getSessionUser } from '../utils/sessions';
 import { query, isDatabaseConfigured } from '../db/postgres';
 import { sendOffersBroadcastToCustomers, type ProductOfferEmailItem } from '../utils/mailer';
+import { deleteUnreferencedUploads, extractImagesFromObject } from '../utils/uploads';
 
 function toActiveOfferItem(product: any): ProductOfferEmailItem | null {
   if (!product) return null;
@@ -557,12 +558,14 @@ router.delete('/:id', async (req: Request, res: Response) => {
       });
     }
 
+    const isPermanent = req.query.permanent === 'true';
     const existing = await getProductById(Number(req.params.id));
+    const existingImages = existing ? extractImagesFromObject(existing) : [];
     const success = await deleteProduct(Number(req.params.id));
     if (!success) {
       return res.status(404).json({ status: 'error', message: 'Product not found.' });
     }
-    if (isDatabaseConfigured() && existing) {
+    if (isDatabaseConfigured() && existing && !isPermanent) {
       await pgAddTrashItem({
         item_type: 'product',
         item_id: existing.id,
@@ -581,11 +584,27 @@ router.delete('/:id', async (req: Request, res: Response) => {
         entity_type: 'product',
         entity_id: existing.id,
         entity_ref: existing.sku || String(existing.id),
-        description: `Deleted product "${existing.name}"`,
+        description: `Moved product "${existing.name}" to Trash`,
         ip_address: req.ip,
       });
+    } else if (existing) {
+      const cleanup = await deleteUnreferencedUploads(existingImages);
+      if (isDatabaseConfigured()) {
+        await pgLogActivity({
+          actor_id: user.id,
+          actor_name: `${user.first_name} ${user.last_name}`,
+          actor_role: user.role,
+          action_type: 'delete_product',
+          entity_type: 'product',
+          entity_id: existing.id,
+          entity_ref: existing.sku || String(existing.id),
+          description: `Permanently deleted product "${existing.name}" (removed ${cleanup.deleted.length} image file(s))`,
+          ip_address: req.ip,
+        });
+      }
+      return res.json({ status: 'success', message: 'Product and unused images permanently deleted.', deletedImages: cleanup.deleted });
     }
-    return res.json({ status: 'success', message: 'Product deleted.' });
+    return res.json({ status: 'success', message: 'Product deleted and moved to Trash. Images will be removed permanently when deleted from Trash.' });
   } catch (err: any) {
     return res.status(500).json({ status: 'error', message: err.message });
   }

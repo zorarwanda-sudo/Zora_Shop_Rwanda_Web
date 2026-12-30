@@ -241,6 +241,8 @@ export default function ContactPage() {
                             type="text"
                             className="form-input-styled"
                             placeholder="e.g. Eric Mugisha"
+                            minLength={2}
+                            maxLength={80}
                             required
                             value={form.name}
                             onChange={event => setForm(current => ({ ...current, name: event.target.value }))}
@@ -255,6 +257,7 @@ export default function ContactPage() {
                             type="email"
                             className="form-input-styled"
                             placeholder="name@example.com"
+                            maxLength={120}
                             required
                             value={form.email}
                             onChange={event => setForm(current => ({ ...current, email: event.target.value }))}
@@ -269,6 +272,8 @@ export default function ContactPage() {
                             type="text"
                             className="form-input-styled"
                             placeholder="Order inquiry, sizing help, delivery status, exchange..."
+                            minLength={3}
+                            maxLength={120}
                             required
                             value={form.subject}
                             onChange={event => setForm(current => ({ ...current, subject: event.target.value }))}
@@ -283,12 +288,21 @@ export default function ContactPage() {
                             className="form-input-styled"
                             rows={4}
                             placeholder="Please write your questions or order number in detail..."
+                            minLength={10}
+                            maxLength={2000}
                             required
                             value={form.message}
                             onChange={event => setForm(current => ({ ...current, message: event.target.value }))}
                           />
                         </div>
-                        {error && <div className="col-12"><p className="text-danger small mb-0" role="alert">{error}</p></div>}
+                        {error && (
+                          <div className="col-12">
+                            <div className="zora-validation-msg" role="alert">
+                              <i className="fas fa-exclamation-circle" aria-hidden="true"></i>
+                              <span>{error}</span>
+                            </div>
+                          </div>
+                        )}
                         <div className="col-12 mt-3">
                           <button type="submit" className="btn btn-primary fw-bold w-100 shadow-sm contact-submit-button" disabled={submitting}>
                             <i className="fas fa-paper-plane me-2" aria-hidden="true"></i>

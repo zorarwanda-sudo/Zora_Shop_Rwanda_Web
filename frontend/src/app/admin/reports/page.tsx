@@ -153,6 +153,60 @@ export default function AdminReportsPage() {
   );
 
   const reportPager = usePagination(filteredRecords, 12);
+  const [selectedOrderIds, setSelectedOrderIds] = useState<number[]>([]);
+  const [deletingOrders, setDeletingOrders] = useState(false);
+
+  const visibleOrderIds = useMemo(
+    () => Array.from(new Set(reportPager.paginatedItems.map(r => r.order_id))),
+    [reportPager.paginatedItems]
+  );
+  const allVisibleOrdersSelected = visibleOrderIds.length > 0 && visibleOrderIds.every(id => selectedOrderIds.includes(id));
+
+  const toggleAllVisibleOrders = (checked: boolean) => {
+    setSelectedOrderIds(prev => checked
+      ? Array.from(new Set([...prev, ...visibleOrderIds]))
+      : prev.filter(id => !visibleOrderIds.includes(id))
+    );
+  };
+
+  const toggleOneOrder = (orderId: number) => {
+    setSelectedOrderIds(prev => (prev.includes(orderId) ? prev.filter(x => x !== orderId) : [...prev, orderId]));
+  };
+
+  const handleBulkTrashReportOrders = async () => {
+    if (!selectedOrderIds.length) return;
+    const confirm = await Swal.fire({
+      title: `Move ${selectedOrderIds.length} selected order${selectedOrderIds.length === 1 ? '' : 's'} to Trash?`,
+      icon: 'warning',
+      showCancelButton: true,
+      confirmButtonColor: '#dc3545',
+      confirmButtonText: 'Move to Trash',
+      reverseButtons: true,
+    });
+    if (!confirm.isConfirmed) return;
+
+    setDeletingOrders(true);
+    try {
+      const results = await Promise.all(
+        selectedOrderIds.map(id => fetch(`/api/orders/${id}`, { method: 'DELETE' }).then(r => r.json()).catch(() => null))
+      );
+      const okCount = results.filter(r => r?.status === 'success').length;
+      setSelectedOrderIds([]);
+      Swal.fire({
+        toast: true,
+        position: 'top-end',
+        icon: 'success',
+        title: `Moved ${okCount} order(s) to Trash`,
+        timer: 1600,
+        showConfirmButton: false,
+      });
+      await loadReport(startDate, endDate, status);
+    } catch {
+      Swal.fire('Error', 'Unable to move selected orders to Trash.', 'error');
+    } finally {
+      setDeletingOrders(false);
+    }
+  };
 
   const lineData = {
     labels: report?.sales_data.map(item => item.label) || [],
@@ -439,10 +493,42 @@ export default function AdminReportsPage() {
               </div>
             </div>
 
+            {selectedOrderIds.length > 0 && (
+              <div className="bulk-action-bar d-flex align-items-center justify-content-between p-2 px-3 mx-3 mt-3 rounded-3 shadow-sm">
+                <div className="d-flex align-items-center gap-2">
+                  <i className="fas fa-check-square text-primary"></i>
+                  <span className="fw-bold small">{selectedOrderIds.length} order(s) selected</span>
+                </div>
+                <div className="d-flex align-items-center gap-2">
+                  <button type="button" className="btn btn-sm btn-outline-secondary rounded-pill px-3" onClick={() => setSelectedOrderIds([])}>
+                    Clear
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-danger rounded-pill px-3"
+                    disabled={deletingOrders}
+                    onClick={() => void handleBulkTrashReportOrders()}
+                  >
+                    <i className="fas fa-trash-alt me-1"></i> {deletingOrders ? 'Moving...' : 'Delete Selected'}
+                  </button>
+                </div>
+              </div>
+            )}
+
             <div className="table-responsive border-0">
               <table className="table admin-table align-middle mb-0">
                 <thead>
                   <tr>
+                    <th style={{ width: '40px' }}>
+                      <input
+                        type="checkbox"
+                        className="form-check-input"
+                        checked={allVisibleOrdersSelected}
+                        onChange={(e) => toggleAllVisibleOrders(e.target.checked)}
+                        title="Select All"
+                        aria-label="Select all report orders"
+                      />
+                    </th>
                     <th style={{ width: '48px' }}>No</th>
                     <th>Customer</th>
                     <th>Contact</th>
@@ -468,6 +554,15 @@ export default function AdminReportsPage() {
 
                         return (
                           <tr key={`${record.order_id}-${index}`}>
+                            <td>
+                              <input
+                                type="checkbox"
+                                className="form-check-input"
+                                checked={selectedOrderIds.includes(record.order_id)}
+                                onChange={() => toggleOneOrder(record.order_id)}
+                                aria-label={`Select order ${record.order_number || record.order_id}`}
+                              />
+                            </td>
                             <td className="text-muted">{pad2(reportPager.startIndex + index + 1)}</td>
                             <td>
                               <div className="d-flex align-items-center gap-2">
@@ -529,14 +624,14 @@ export default function AdminReportsPage() {
                         );
                       })}
                       <tr className="rep-grand-total-row">
-                        <td colSpan={10} className="text-end fw-bold">Grand Total:</td>
+                        <td colSpan={11} className="text-end fw-bold">Grand Total:</td>
                         <td className="text-end fw-bold text-nowrap tabular-nums text-success">
                           {grandTotal.toLocaleString()} RFW
                         </td>
                       </tr>
                     </>
                   ) : (
-                    <tr><td colSpan={11} className="text-center text-muted py-5">No report records match this filter.</td></tr>
+                    <tr><td colSpan={12} className="text-center text-muted py-5">No report records match this filter.</td></tr>
                   )}
                 </tbody>
               </table>

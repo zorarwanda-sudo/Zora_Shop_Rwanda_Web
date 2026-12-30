@@ -1,6 +1,7 @@
 'use client';
 
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { createContext, useContext, useState, useEffect, useRef } from 'react';
+import { useRouter } from 'next/navigation';
 import Swal from 'sweetalert2';
 import { User, UserRole } from '@/types';
 
@@ -40,13 +41,17 @@ interface AuthContextType {
   isStoreManager: boolean;
   isRider: boolean;
   isAuthenticated: boolean;
+  isLoggingOut: boolean;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
+  const router = useRouter();
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
+  const [isLoggingOut, setIsLoggingOut] = useState(false);
+  const loggingOutRef = useRef(false);
 
   useEffect(() => {
     let active = true;
@@ -203,10 +208,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const logout = async () => {
     const previousName = user ? (`${user.first_name || ''} ${user.last_name || ''}`.trim() || user.email) : '';
+    loggingOutRef.current = true;
+    setIsLoggingOut(true);
     try {
       const response = await fetch('/api/auth/session', { method: 'DELETE' });
       if (!response.ok) throw new Error('The server could not end your session.');
       setUser(null);
+      router.replace('/');
       showAuthPopup({
         icon: 'success',
         title: 'Logged Out',
@@ -214,7 +222,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           ? `Goodbye, ${previousName}! You have been signed out successfully.`
           : 'You have been signed out successfully.',
       });
+      window.setTimeout(() => {
+        loggingOutRef.current = false;
+        setIsLoggingOut(false);
+      }, 1200);
     } catch (error) {
+      loggingOutRef.current = false;
+      setIsLoggingOut(false);
       console.error('Sign-out request failed:', error);
       showAuthPopup({
         icon: 'error',
@@ -241,6 +255,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         isStoreManager: user?.role === 'store_manager' || user?.role === 'admin',
         isRider: user?.role === 'rider',
         isAuthenticated: !!user,
+        isLoggingOut,
       }}
     >
       {children}

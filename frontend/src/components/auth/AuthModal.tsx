@@ -197,18 +197,21 @@ export function AuthModal({ isOpen, onClose, initialTab = 'login' }: AuthModalPr
         {activeTab === 'login' && (
           <div className="modal-tab-panel active" id="loginPanel">
             <form id="loginForm" onSubmit={handleSignIn}>
-              <label className="form-label-custom">Email Address</label>
-              <input
-                className="form-input mb-3"
-                type="email"
-                value={email}
-                onChange={e => setEmail(e.target.value)}
-                placeholder="name@zora-shopping.com"
-                autoComplete="email"
-                required
-              />
+              <div className="mb-3">
+                <label className="form-label-custom" htmlFor="auth-login-email">Email Address</label>
+                <input
+                  id="auth-login-email"
+                  className="form-input"
+                  type="email"
+                  value={email}
+                  onChange={e => setEmail(e.target.value)}
+                  placeholder="name@zora-shopping.com"
+                  autoComplete="email"
+                  required
+                />
+              </div>
               <div className="d-flex justify-content-between align-items-center mb-1">
-                <label className="form-label-custom mb-0">{t('password')}</label>
+                <label className="form-label-custom mb-0" htmlFor="auth-login-password">{t('password')}</label>
                 <button
                   type="button"
                   onClick={() => switchTab('forgot')}
@@ -219,6 +222,7 @@ export function AuthModal({ isOpen, onClose, initialTab = 'login' }: AuthModalPr
               </div>
               <div className="auth-password-wrap">
                 <input
+                  id="auth-login-password"
                   className="form-input"
                   type={showPassword ? 'text' : 'password'}
                   value={password}
@@ -250,8 +254,9 @@ export function AuthModal({ isOpen, onClose, initialTab = 'login' }: AuthModalPr
             <form id="registerForm" onSubmit={handleRegister}>
               <div className="row g-2">
                 <div className="col-6">
-                  <label className="form-label-custom">First Name</label>
+                  <label className="form-label-custom" htmlFor="auth-reg-first">First Name</label>
                   <input
+                    id="auth-reg-first"
                     className="form-input"
                     type="text"
                     value={firstName}
@@ -261,8 +266,9 @@ export function AuthModal({ isOpen, onClose, initialTab = 'login' }: AuthModalPr
                   />
                 </div>
                 <div className="col-6">
-                  <label className="form-label-custom">Last Name</label>
+                  <label className="form-label-custom" htmlFor="auth-reg-last">Last Name</label>
                   <input
+                    id="auth-reg-last"
                     className="form-input"
                     type="text"
                     value={lastName}
@@ -272,19 +278,23 @@ export function AuthModal({ isOpen, onClose, initialTab = 'login' }: AuthModalPr
                   />
                 </div>
               </div>
-              <label className="form-label-custom mt-3">Email Address</label>
-              <input
-                className="form-input mb-3"
-                type="email"
-                value={email}
-                onChange={e => setEmail(e.target.value)}
-                placeholder="name@zora-shopping.com"
-                autoComplete="email"
-                required
-              />
-              <label className="form-label-custom">{t('password')}</label>
+              <div className="mt-3 mb-3">
+                <label className="form-label-custom" htmlFor="auth-reg-email">Email Address</label>
+                <input
+                  id="auth-reg-email"
+                  className="form-input"
+                  type="email"
+                  value={email}
+                  onChange={e => setEmail(e.target.value)}
+                  placeholder="name@zora-shopping.com"
+                  autoComplete="email"
+                  required
+                />
+              </div>
+              <label className="form-label-custom" htmlFor="auth-reg-password">{t('password')}</label>
               <div className="auth-password-wrap mb-2">
                 <input
+                  id="auth-reg-password"
                   className="form-input"
                   type={showPassword ? 'text' : 'password'}
                   value={password}
@@ -304,9 +314,10 @@ export function AuthModal({ isOpen, onClose, initialTab = 'login' }: AuthModalPr
                   <i className={`fas ${showPassword ? 'fa-eye-slash' : 'fa-eye'}`} aria-hidden="true"></i>
                 </button>
               </div>
-              <label className="form-label-custom">{t('confirm_password')}</label>
+              <label className="form-label-custom" htmlFor="auth-reg-confirm">{t('confirm_password')}</label>
               <div className="auth-password-wrap">
                 <input
+                  id="auth-reg-confirm"
                   className="form-input"
                   type={showConfirmPassword ? 'text' : 'password'}
                   value={confirmPassword}

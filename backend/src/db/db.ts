@@ -804,7 +804,8 @@ export async function getCoupons(): Promise<Coupon[]> {
 export async function validateCoupon(
   code: string,
   subtotal: number,
-  productSubtotals: Record<number, number> = {}
+  productSubtotals: Record<number, number> = {},
+  customerEmail?: string | null
 ): Promise<{
   valid: boolean;
   discount: number;
@@ -816,11 +817,12 @@ export async function validateCoupon(
     discount_value: number;
     product_id: number | null;
     expiry_date: string | null;
+    email_restricted?: boolean;
   };
 }> {
   if (isDatabaseConfigured()) {
     try {
-      return await pgValidateCoupon(code, subtotal, productSubtotals);
+      return await pgValidateCoupon(code, subtotal, productSubtotals, customerEmail);
     } catch (err) {
       throw err;
     }

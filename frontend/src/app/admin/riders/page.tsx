@@ -16,6 +16,8 @@ export default function AdminRidersPage() {
   const [riders, setRiders] = useState<Rider[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
+  const [selectedIds, setSelectedIds] = useState<number[]>([]);
+  const [deletingBulk, setDeletingBulk] = useState(false);
   const [metrics, setMetrics] = useState({ total_assigned: 0, total_delivered: 0, in_transit: 0 });
 
   // Add modal
@@ -76,6 +78,55 @@ export default function AdminRidersPage() {
   }, [riders, search]);
 
   const ridersPager = usePagination(filteredRiders, 12);
+  const visibleRiderIds = ridersPager.paginatedItems.map(r => r.id);
+  const allVisibleRidersSelected = visibleRiderIds.length > 0 && visibleRiderIds.every(id => selectedIds.includes(id));
+
+  const toggleAllVisibleRiders = (checked: boolean) => {
+    setSelectedIds(prev => checked
+      ? Array.from(new Set([...prev, ...visibleRiderIds]))
+      : prev.filter(id => !visibleRiderIds.includes(id))
+    );
+  };
+
+  const toggleOneRider = (id: number) => {
+    setSelectedIds(prev => (prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]));
+  };
+
+  const handleBulkDeleteRiders = async () => {
+    if (!selectedIds.length) return;
+    const confirm = await Swal.fire({
+      title: `Remove ${selectedIds.length} selected rider${selectedIds.length === 1 ? '' : 's'}?`,
+      text: 'The selected riders will be moved to Trash.',
+      icon: 'warning',
+      showCancelButton: true,
+      confirmButtonColor: '#dc3545',
+      confirmButtonText: 'Delete Selected',
+      reverseButtons: true,
+    });
+    if (!confirm.isConfirmed) return;
+
+    setDeletingBulk(true);
+    try {
+      const results = await Promise.all(
+        selectedIds.map(id => fetch(`/api/riders?id=${id}`, { method: 'DELETE' }).then(r => r.json()).catch(() => null))
+      );
+      const okCount = results.filter(r => r?.status === 'success').length;
+      setSelectedIds([]);
+      Swal.fire({
+        toast: true,
+        position: 'top-end',
+        icon: 'success',
+        title: `Removed ${okCount} rider(s)`,
+        timer: 1600,
+        showConfirmButton: false,
+      });
+      await loadData();
+    } catch {
+      Swal.fire('Error', 'Unable to delete selected riders.', 'error');
+    } finally {
+      setDeletingBulk(false);
+    }
+  };
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -236,6 +287,28 @@ export default function AdminRidersPage() {
       </div>
 
       {/* Riders Table Container */}
+      {selectedIds.length > 0 && (
+        <div className="bulk-action-bar d-flex align-items-center justify-content-between p-2 px-3 mb-3 rounded-3 shadow-sm">
+          <div className="d-flex align-items-center gap-2">
+            <i className="fas fa-check-square text-primary"></i>
+            <span className="fw-bold small">{selectedIds.length} rider(s) selected</span>
+          </div>
+          <div className="d-flex align-items-center gap-2">
+            <button type="button" className="btn btn-sm btn-outline-secondary rounded-pill px-3" onClick={() => setSelectedIds([])}>
+              Clear
+            </button>
+            <button
+              type="button"
+              className="btn btn-sm btn-danger rounded-pill px-3"
+              disabled={deletingBulk}
+              onClick={() => void handleBulkDeleteRiders()}
+            >
+              <i className="fas fa-trash-alt me-1"></i> {deletingBulk ? 'Deleting...' : 'Delete Selected'}
+            </button>
+          </div>
+        </div>
+      )}
+
       <div className="admin-card admin-table-card overflow-hidden mb-3">
         <div className="p-3 border-bottom d-flex flex-wrap justify-content-between align-items-center gap-3" style={{ borderColor: 'var(--border)' }}>
           <div className="d-flex align-items-center gap-2">
@@ -260,6 +333,16 @@ export default function AdminRidersPage() {
           <table className="table admin-table align-middle mb-0">
             <thead>
               <tr>
+                <th style={{ width: '40px' }}>
+                  <input
+                    type="checkbox"
+                    className="form-check-input"
+                    checked={allVisibleRidersSelected}
+                    onChange={(e) => toggleAllVisibleRiders(e.target.checked)}
+                    title="Select All"
+                    aria-label="Select all riders"
+                  />
+                </th>
                 <th style={{ width: '50px' }}>No</th>
                 <th>Rider Info</th>
                 <th>Contact &amp; Actions</th>
@@ -273,13 +356,13 @@ export default function AdminRidersPage() {
             <tbody>
               {loading ? (
                 <tr>
-                  <td colSpan={8} className="text-center py-4 text-muted">
+                  <td colSpan={9} className="text-center py-4 text-muted">
                     <div className="spinner-border spinner-border-sm text-primary me-2"></div> Loading riders...
                   </td>
                 </tr>
               ) : filteredRiders.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="text-center py-5">
+                  <td colSpan={9} className="text-center py-5">
                     <div className="text-muted">
                       <i className="fas fa-motorcycle fa-3x mb-3 text-secondary opacity-50"></i>
                       <h5 className="fw-bold" style={{ color: 'var(--text)' }}>No delivery riders yet</h5>
@@ -298,6 +381,15 @@ export default function AdminRidersPage() {
                   const initials = `${row.first_name?.[0] || ''}${row.last_name?.[0] || ''}`.toUpperCase() || 'RD';
                   return (
                     <tr key={row.id}>
+                      <td>
+                        <input
+                          type="checkbox"
+                          className="form-check-input"
+                          checked={selectedIds.includes(row.id)}
+                          onChange={() => toggleOneRider(row.id)}
+                          aria-label={`Select ${row.first_name} ${row.last_name}`}
+                        />
+                      </td>
                       <td className="text-muted fw-bold">{rowNum}</td>
                       <td>
                         <div className="d-flex align-items-center gap-3">

@@ -2,6 +2,7 @@
 
 import React, { createContext, useContext, useState, useEffect, useMemo } from 'react';
 import { CartItem, Product, Coupon } from '@/types';
+import { useAuth } from './AuthContext';
 
 interface CartContextType {
   cart: CartItem[];
@@ -15,7 +16,7 @@ interface CartContextType {
   total: number;
   itemCount: number;
   isReady: boolean;
-  applyCouponCode: (code: string) => Promise<{ success: boolean; message: string }>;
+  applyCouponCode: (code: string, emailOverride?: string) => Promise<{ success: boolean; message: string }>;
   removeCoupon: () => void;
 }
 
@@ -41,6 +42,7 @@ function computeCouponDiscount(coupon: Coupon | null, cart: CartItem[], subtotal
 }
 
 export function CartProvider({ children }: { children: React.ReactNode }) {
+  const { user } = useAuth();
   const [cart, setCart] = useState<CartItem[]>([]);
   const [appliedCoupon, setAppliedCoupon] = useState<Coupon | null>(null);
   const [mounted, setMounted] = useState(false);
@@ -157,7 +159,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     setAppliedCoupon(null);
   };
 
-  const applyCouponCode = async (code: string): Promise<{ success: boolean; message: string }> => {
+  const applyCouponCode = async (code: string, emailOverride?: string): Promise<{ success: boolean; message: string }> => {
     const trimmed = code.trim().toUpperCase();
     if (!trimmed) {
       return { success: false, message: 'Please enter a promo code.' };
@@ -172,6 +174,10 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
         subtotal: String(subtotal),
         product_subtotals: JSON.stringify(productSubtotals),
       });
+      const checkEmail = (emailOverride ?? user?.email ?? '').trim();
+      if (checkEmail) {
+        params.set('email', checkEmail);
+      }
       const res = await fetch(`/api/coupons?${params.toString()}`, { cache: 'no-store' });
       const data = await res.json();
       if (!res.ok || data.status === 'error') {
