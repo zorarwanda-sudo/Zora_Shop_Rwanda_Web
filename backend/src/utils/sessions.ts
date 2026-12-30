@@ -98,7 +98,7 @@ export async function getSessionUser(req: ExpressRequest): Promise<User | null> 
   try {
     await ensureSessionTable();
     const result = await query<User>(`
-      SELECT u.id, u.first_name, u.last_name, u.email, u.phone, u.role, u.created_at
+      SELECT u.id, u.first_name, u.last_name, u.email, u.phone, u.role, u.profile_picture, u.created_at
       FROM app_sessions s
       JOIN users u ON u.id = s.user_id
       WHERE s.token_hash = $1 AND s.expires_at > CURRENT_TIMESTAMP

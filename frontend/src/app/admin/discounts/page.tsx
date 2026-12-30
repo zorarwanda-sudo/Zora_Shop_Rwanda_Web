@@ -1,9 +1,11 @@
 'use client';
 
 import React, { useState, useEffect, useMemo } from 'react';
+import Link from 'next/link';
 import type { Coupon, Product } from '@/types';
 import Swal from 'sweetalert2';
 import ActionMenu from '@/components/admin/ActionMenu';
+import { AdminPagination, usePagination } from '@/components/admin/AdminPagination';
 
 const imgUrl = (img?: string | null) => {
   if (!img) return '';
@@ -30,6 +32,7 @@ export default function AdminDiscountsPage() {
   const [minSpend, setMinSpend] = useState<string>('0');
   const [expiryDate, setExpiryDate] = useState('');
   const [saving, setSaving] = useState(false);
+  const [broadcastingOffers, setBroadcastingOffers] = useState(false);
 
   const loadData = async () => {
     setLoading(true);
@@ -134,6 +137,7 @@ export default function AdminDiscountsPage() {
 
       const res = await fetch('/api/coupons', {
         method: 'POST',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
       });
@@ -170,6 +174,7 @@ export default function AdminDiscountsPage() {
     try {
       const res = await fetch('/api/coupons', {
         method: 'POST',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           id: coupon.id,
@@ -210,7 +215,7 @@ export default function AdminDiscountsPage() {
     });
     if (!res.isConfirmed) return;
     try {
-      const delRes = await fetch(`/api/coupons?id=${coupon.id}`, { method: 'DELETE' });
+      const delRes = await fetch(`/api/coupons?id=${coupon.id}`, { method: 'DELETE', credentials: 'include' });
       const d = await delRes.json();
       if (d.status === 'success') {
         Swal.fire({ toast: true, position: 'top-end', icon: 'success', title: 'Coupon deleted', timer: 1200, showConfirmButton: false });
@@ -233,12 +238,13 @@ export default function AdminDiscountsPage() {
       confirmButtonText: 'Delete Selected',
     });
     if (!confirm.isConfirmed) return;
-    await Promise.all(selectedIds.map((id) => fetch(`/api/coupons?id=${id}`, { method: 'DELETE' })));
+    await Promise.all(selectedIds.map((id) => fetch(`/api/coupons?id=${id}`, { method: 'DELETE', credentials: 'include' })));
     setSelectedIds([]);
     Swal.fire({ toast: true, position: 'top-end', icon: 'success', title: 'Selected coupons deleted', timer: 1400, showConfirmButton: false });
     loadData();
   };
 
+  const couponsPager = usePagination(coupons, 12);
   const allChecked = coupons.length > 0 && selectedIds.length === coupons.length;
   const toggleAll = (checked: boolean) => setSelectedIds(checked ? coupons.map((c) => c.id) : []);
   const toggleOne = (id: number) =>
@@ -249,9 +255,67 @@ export default function AdminDiscountsPage() {
     return new Date(d).getTime() <= Date.now();
   };
 
+  const handleEmailActiveOffers = async () => {
+    const activeDealsCount = products.filter((p) => {
+      if (p.status && p.status !== 'active') return false;
+      const price = Number(p.price || 0);
+      const disc = Number(p.discount_price || 0);
+      if (!(price > 0 && disc > 0 && disc < price)) return false;
+      if (p.discount_expiry && new Date(p.discount_expiry).getTime() <= Date.now()) return false;
+      return Number(p.stock || 0) > 0;
+    }).length;
+
+    if (activeDealsCount === 0) {
+      Swal.fire('No Active Offers', 'There are no active discounted products in stock to email right now.', 'info');
+      return;
+    }
+
+    const confirm = await Swal.fire({
+      title: `Email ${activeDealsCount} Active Offer${activeDealsCount === 1 ? '' : 's'}?`,
+      text: activeDealsCount === 1
+        ? 'Customers will receive one email with this product’s full details and image.'
+        : `All ${activeDealsCount} active offers will be combined into ONE single email with images and sent to registered customers.`,
+      icon: 'question',
+      showCancelButton: true,
+      confirmButtonColor: '#02387e',
+      confirmButtonText: 'Send Offers Email',
+    });
+    if (!confirm.isConfirmed) return;
+
+    setBroadcastingOffers(true);
+    try {
+      const res = await fetch('/api/products/deals/notify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({}),
+      });
+      const data = await res.json();
+      if (!res.ok || data.status !== 'success') {
+        throw new Error(data.message || 'Failed to send offers email.');
+      }
+      Swal.fire('Offers Email Sent', data.message || 'Combined offers email sent successfully.', 'success');
+    } catch (err: any) {
+      Swal.fire('Error', err?.message || 'Unable to send offers email.', 'error');
+    } finally {
+      setBroadcastingOffers(false);
+    }
+  };
+
   return (
     <div>
-      <div className="d-flex justify-content-end align-items-center mb-2">
+      <div className="d-flex justify-content-end align-items-center gap-2 mb-2 flex-wrap">
+        <Link href="/admin/promotions" className="btn btn-sm btn-outline-secondary">
+          <i className="fas fa-bullhorn me-1"></i> Send Promotion
+        </Link>
+        <button
+          className="btn btn-sm btn-outline-primary"
+          onClick={handleEmailActiveOffers}
+          disabled={broadcastingOffers || loading}
+        >
+          <i className={`fas ${broadcastingOffers ? 'fa-spinner fa-spin' : 'fa-envelope-open-text'} me-1`}></i>
+          {broadcastingOffers ? 'Sending...' : 'Email Active Offers'}
+        </button>
         <button className="btn btn-sm btn-primary" onClick={openAddModal}>
           <i className="fas fa-plus me-1"></i> New Coupon
         </button>
@@ -306,7 +370,8 @@ export default function AdminDiscountsPage() {
                   </td>
                 </tr>
               ) : (
-                coupons.map((row, idx) => {
+                couponsPager.paginatedItems.map((row, idx) => {
+                  const rowNum = couponsPager.startIndex + idx + 1;
                   const expired = isExpiredDate(row.expiry_date);
                   const prod = row.product_id ? productMap.get(row.product_id) : undefined;
                   return (
@@ -319,7 +384,7 @@ export default function AdminDiscountsPage() {
                           onChange={() => toggleOne(row.id)}
                         />
                       </td>
-                      <td className="text-muted fw-bold">{idx + 1}</td>
+                      <td className="text-muted fw-bold">{rowNum}</td>
                       <td className="fw-bold">
                         <span className="badge bg-dark px-3 py-2" style={{ fontSize: '0.82rem', letterSpacing: '0.5px' }}>
                           {row.code}
@@ -440,6 +505,13 @@ export default function AdminDiscountsPage() {
             </tbody>
           </table>
         </div>
+        <AdminPagination
+          page={couponsPager.page}
+          pageSize={couponsPager.pageSize}
+          totalItems={couponsPager.totalItems}
+          onPageChange={couponsPager.setPage}
+          onPageSizeChange={couponsPager.setPageSize}
+        />
       </div>
 
       {/* Add / Edit Coupon Modal */}

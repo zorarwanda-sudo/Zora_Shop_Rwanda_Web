@@ -3,6 +3,7 @@
 import React, { useEffect, useState } from 'react';
 import Swal from 'sweetalert2';
 import { ActionMenu } from '@/components/admin/ActionMenu';
+import { AdminPagination, usePagination } from '@/components/admin/AdminPagination';
 
 interface CustomerRow {
   id: number;
@@ -91,6 +92,7 @@ export default function AdminCustomersPage() {
     }
   };
 
+  const custPager = usePagination(customers, 12);
   const toggleAll = (checked: boolean) => setSelectedIds(checked ? customers.map(c => c.id) : []);
   const toggleOne = (id: number) => setSelectedIds(prev => (prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]));
 
@@ -136,12 +138,12 @@ export default function AdminCustomersPage() {
             ) : customers.length === 0 ? (
               <tr><td colSpan={8} className="text-center text-muted py-4">No customers registered yet.</td></tr>
             ) : (
-              customers.map((row, idx) => (
+              custPager.paginatedItems.map((row, idx) => (
                 <tr key={row.id}>
                   <td>
                     <input type="checkbox" className="form-check-input" checked={selectedIds.includes(row.id)} onChange={() => toggleOne(row.id)} />
                   </td>
-                  <td className="text-muted fw-bold">{idx + 1}</td>
+                  <td className="text-muted fw-bold">{custPager.startIndex + idx + 1}</td>
                   <td className="text-muted fw-bold">#{String(row.id).padStart(5, '0')}</td>
                   <td>
                     <div className="d-flex align-items-center gap-2">
@@ -189,6 +191,13 @@ export default function AdminCustomersPage() {
             )}
           </tbody>
         </table>
+        <AdminPagination
+          page={custPager.page}
+          pageSize={custPager.pageSize}
+          totalItems={custPager.totalItems}
+          onPageChange={custPager.setPage}
+          onPageSizeChange={custPager.setPageSize}
+        />
       </div>
 
       {/* Change Password Modal */}

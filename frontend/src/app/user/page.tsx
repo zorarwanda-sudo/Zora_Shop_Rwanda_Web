@@ -7,6 +7,7 @@ import { Header } from '@/components/layout/Header';
 import { Footer } from '@/components/layout/Footer';
 import { useAuth } from '@/context/AuthContext';
 import { useLanguage } from '@/context/LanguageContext';
+import Swal from 'sweetalert2';
 import type { Order } from '@/types';
 
 type AccountTab = 'active' | 'history' | 'notifications' | 'profile';
@@ -79,6 +80,9 @@ function UserPanelContent() {
   const [accountDeleteSuccess, setAccountDeleteSuccess] = useState(false);
   const [cancelingOrder, setCancelingOrder] = useState<number | null>(null);
   const [removingOrder, setRemovingOrder] = useState<number | null>(null);
+  const [clearingHistory, setClearingHistory] = useState(false);
+  const [clearingNotifications, setClearingNotifications] = useState(false);
+  const [markingAllRead, setMarkingAllRead] = useState(false);
   const [editingLocationOrder, setEditingLocationOrder] = useState<number | null>(null);
   const [locationOptions, setLocationOptions] = useState<Record<LocationType, DeliveryLocation[]>>({
     province: [], district: [], sector: [], cell: [], village: [],
@@ -196,11 +200,11 @@ function UserPanelContent() {
   }, [authLoading, user?.id]);
 
   useEffect(() => {
-    if (authLoading || !user || activeTab !== 'notifications' || notificationsLoaded) return;
+    if (authLoading || !user) return;
     const controller = new AbortController();
     setLoadingNotifications(true);
     setNotificationsError('');
-    fetch('/api/notifications', { signal: controller.signal })
+    fetch('/api/notifications', { signal: controller.signal, cache: 'no-store' })
       .then(async response => {
         const data = await response.json();
         if (!response.ok || data.status !== 'success' || !Array.isArray(data.notifications)) {
@@ -220,7 +224,7 @@ function UserPanelContent() {
         if (!controller.signal.aborted) setLoadingNotifications(false);
       });
     return () => controller.abort();
-  }, [activeTab, authLoading, notificationsLoaded, user?.id]);
+  }, [authLoading, user?.id]);
 
   useEffect(() => {
     setFirstName(user?.first_name || '');
@@ -228,13 +232,19 @@ function UserPanelContent() {
     setPhone(user?.phone || '');
   }, [user?.id, user?.first_name, user?.last_name, user?.phone]);
 
+  const HISTORY_STATUSES = ['Delivered', 'Cancelled', 'Declined', 'Failed'];
+
   const activeOrders = useMemo(
-    () => orders.filter(order => !['Delivered', 'Cancelled'].includes(order.status)),
+    () => orders.filter(order => !HISTORY_STATUSES.includes(order.status)),
     [orders]
   );
   const historyOrders = useMemo(
-    () => orders.filter(order => ['Delivered', 'Cancelled'].includes(order.status)),
+    () => orders.filter(order => HISTORY_STATUSES.includes(order.status)),
     [orders]
+  );
+  const unreadNotifCount = useMemo(
+    () => notifications.filter(n => !n.is_read).length,
+    [notifications]
   );
 
   const handleSaveProfile = async () => {
@@ -279,7 +289,18 @@ function UserPanelContent() {
       setAccountDeleteMessage('Enter your current password to delete your account.');
       return;
     }
-    if (!window.confirm('Are you sure you want to permanently delete your account? This cannot be undone. Your past orders will be preserved.')) {
+    const confirm = await Swal.fire({
+      title: 'Delete Account?',
+      text: 'Are you sure you want to permanently delete your account? This cannot be undone. Your past orders will be preserved.',
+      icon: 'warning',
+      showCancelButton: true,
+      confirmButtonColor: '#dc2626',
+      confirmButtonText: 'Yes, Delete',
+      cancelButtonText: 'Cancel',
+      reverseButtons: true,
+      focusCancel: true,
+    });
+    if (!confirm.isConfirmed) {
       return;
     }
     setDeletingAccount(true);
@@ -294,20 +315,46 @@ function UserPanelContent() {
   };
 
   const handleCancelOrder = useCallback(async (orderId: number) => {
-    if (!window.confirm('Are you sure you want to cancel this order?')) return;
+    const confirm = await Swal.fire({
+      title: 'Cancel Order?',
+      text: 'Please tell us why you want to cancel this order.',
+      input: 'textarea',
+      inputPlaceholder: 'e.g. Ordered by mistake, changed my mind, wrong delivery address...',
+      inputAttributes: {
+        'aria-label': 'Reason for cancellation',
+        maxlength: '500',
+        rows: '3',
+      },
+      icon: 'warning',
+      showCancelButton: true,
+      confirmButtonColor: '#dc2626',
+      confirmButtonText: 'Yes, Cancel Order',
+      cancelButtonText: 'Keep Order',
+      reverseButtons: true,
+      focusCancel: true,
+      inputValidator: (value) => {
+        if (!value || !value.trim()) {
+          return 'Please enter a reason for cancelling your order.';
+        }
+        return null;
+      },
+    });
+    if (!confirm.isConfirmed) return;
+    const reason = String(confirm.value || '').trim();
     setCancelingOrder(orderId);
     setOrdersError('');
     try {
       const response = await fetch(`/api/orders/${orderId}/cancel`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ reason: 'Cancelled by customer' }),
+        body: JSON.stringify({ reason }),
       });
       const data = await response.json();
       if (!response.ok || data.status !== 'success' || !data.order) {
         throw new Error(data.message || 'Unable to cancel this order.');
       }
       setOrders(current => current.map(order => order.id === orderId ? data.order : order));
+      Swal.fire({ toast: true, position: 'top-end', icon: 'success', title: 'Order cancelled', timer: 1600, showConfirmButton: false });
     } catch (error) {
       setOrdersError(error instanceof Error ? error.message : 'Unable to cancel this order.');
     } finally {
@@ -316,7 +363,18 @@ function UserPanelContent() {
   }, []);
 
   const handleRemoveOrder = useCallback(async (orderId: number) => {
-    if (!window.confirm('Are you sure you want to remove this order from your history?')) return;
+    const confirm = await Swal.fire({
+      title: 'Remove Order?',
+      text: 'Are you sure you want to remove this order from your history?',
+      icon: 'warning',
+      showCancelButton: true,
+      confirmButtonColor: '#dc2626',
+      confirmButtonText: 'Yes, Remove',
+      cancelButtonText: 'Cancel',
+      reverseButtons: true,
+      focusCancel: true,
+    });
+    if (!confirm.isConfirmed) return;
     setRemovingOrder(orderId);
     setOrdersError('');
     try {
@@ -333,6 +391,47 @@ function UserPanelContent() {
     }
   }, []);
 
+  const handleClearOrderHistory = useCallback(async () => {
+    if (historyOrders.length === 0) return;
+    const confirm = await Swal.fire({
+      title: 'Clear All Order History?',
+      text: `This will remove ${historyOrders.length} finished order(s) from your account view only. They will stay safely preserved in Zora Admin records.`,
+      icon: 'warning',
+      showCancelButton: true,
+      confirmButtonColor: '#dc2626',
+      confirmButtonText: 'Yes, Clear All',
+      cancelButtonText: 'Keep History',
+      reverseButtons: true,
+      focusCancel: true,
+    });
+    if (!confirm.isConfirmed) return;
+    setClearingHistory(true);
+    setOrdersError('');
+    try {
+      const response = await fetch('/api/orders/clear-history', {
+        method: 'POST',
+        credentials: 'include',
+      });
+      const data = await response.json();
+      if (!response.ok || data.status !== 'success') {
+        throw new Error(data.message || 'Unable to clear your order history.');
+      }
+      setOrders(current => current.filter(order => !['Delivered', 'Cancelled', 'Declined', 'Failed'].includes(order.status)));
+      Swal.fire({
+        toast: true,
+        position: 'top-end',
+        icon: 'success',
+        title: 'Order history cleared from your view',
+        timer: 1800,
+        showConfirmButton: false,
+      });
+    } catch (error) {
+      Swal.fire('Error', error instanceof Error ? error.message : 'Unable to clear your order history.', 'error');
+    } finally {
+      setClearingHistory(false);
+    }
+  }, [historyOrders.length]);
+
   const markNotificationRead = async (notification: UserNotification) => {
     if (notification.is_read) return;
     setNotificationsError('');
@@ -347,46 +446,170 @@ function UserPanelContent() {
         throw new Error(data.message || 'Unable to update this notification.');
       }
       setNotifications(current => current.map(item => item.id === notification.id ? { ...item, is_read: true } : item));
+      window.dispatchEvent(new Event('zora:notifications-updated'));
     } catch (error) {
       setNotificationsError(error instanceof Error ? error.message : 'Unable to update this notification.');
     }
   };
 
+  const handleMarkAllNotificationsRead = async () => {
+    if (unreadNotifCount === 0) return;
+    setMarkingAllRead(true);
+    setNotificationsError('');
+    try {
+      const response = await fetch('/api/notifications', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ markAllRead: true }),
+      });
+      const data = await response.json();
+      if (!response.ok || data.status !== 'success') {
+        throw new Error(data.message || 'Unable to mark notifications as read.');
+      }
+      setNotifications(current => current.map(item => ({ ...item, is_read: true })));
+      window.dispatchEvent(new Event('zora:notifications-updated'));
+      Swal.fire({ toast: true, position: 'top-end', icon: 'success', title: 'All marked as read', timer: 1400, showConfirmButton: false });
+    } catch (error) {
+      setNotificationsError(error instanceof Error ? error.message : 'Unable to mark notifications as read.');
+    } finally {
+      setMarkingAllRead(false);
+    }
+  };
+
+  const handleClearAllNotifications = async () => {
+    if (notifications.length === 0) return;
+    const confirm = await Swal.fire({
+      title: 'Clear All Notifications?',
+      text: 'This will remove all notifications from your account view only. Admin and store notifications remain untouched.',
+      icon: 'warning',
+      showCancelButton: true,
+      confirmButtonColor: '#dc2626',
+      confirmButtonText: 'Yes, Clear All',
+      cancelButtonText: 'Keep Notifications',
+      reverseButtons: true,
+      focusCancel: true,
+    });
+    if (!confirm.isConfirmed) return;
+    setClearingNotifications(true);
+    setNotificationsError('');
+    try {
+      const response = await fetch('/api/notifications', {
+        method: 'DELETE',
+        credentials: 'include',
+      });
+      const data = await response.json();
+      if (!response.ok || data.status !== 'success') {
+        throw new Error(data.message || 'Unable to clear notifications.');
+      }
+      setNotifications([]);
+      window.dispatchEvent(new Event('zora:notifications-updated'));
+      Swal.fire({ toast: true, position: 'top-end', icon: 'success', title: 'Notifications cleared', timer: 1600, showConfirmButton: false });
+    } catch (error) {
+      Swal.fire('Error', error instanceof Error ? error.message : 'Unable to clear notifications.', 'error');
+    } finally {
+      setClearingNotifications(false);
+    }
+  };
+
+  const getOrderBadgeStyle = (status: string): React.CSSProperties => {
+    switch ((status || '').toLowerCase()) {
+      case 'delivered':
+        return { background: '#dcfce7', color: '#166534', border: '1px solid #bbf7d0' };
+      case 'cancelled':
+      case 'auto-cancelled':
+      case 'declined':
+      case 'failed':
+        return { background: '#fee2e2', color: '#b91c1c', border: '1px solid #fecaca' };
+      case 'shipped':
+      case 'delivery requested':
+        return { background: '#dbeafe', color: '#1d4ed8', border: '1px solid #bfdbfe' };
+      case 'processing':
+        return { background: '#e0f2fe', color: '#0369a1', border: '1px solid #bae6fd' };
+      default:
+        return { background: '#fef3c7', color: '#b45309', border: '1px solid #fde68a' };
+    }
+  };
+
   const renderOrderList = (items: Order[], history: boolean) => {
-    if (ordersError) return <div className="alert alert-danger" role="alert">{ordersError}</div>;
+    if (ordersError) return <div className="alert alert-danger rounded-3" role="alert">{ordersError}</div>;
     if (loadingOrders || authLoading) {
       return <div className="text-center py-5"><span className="spinner-border text-primary" role="status" /></div>;
     }
     if (items.length === 0) {
       return (
-        <div className="text-center py-5 admin-card">
-          <i className={`fas ${history ? 'fa-history' : 'fa-box-open'} text-muted mb-3`} style={{ fontSize: '3rem', opacity: 0.35 }} aria-hidden="true"></i>
-          <h5 className="fw-bold">{history ? t('no_order_history') : t('no_active_orders')}</h5>
-          <p className="text-muted">{history ? t('no_order_history_desc') : t('no_active_orders_desc')}</p>
-          {!history && <Link href="/shop" className="btn-hero btn-sm mt-2">{t('start_shopping')}</Link>}
+        <div
+          className="text-center py-5 px-4 shadow-sm"
+          style={{ background: 'var(--card)', border: '1px solid var(--border)', borderRadius: '16px' }}
+        >
+          <div
+            className="mx-auto mb-3 d-flex align-items-center justify-content-center rounded-circle"
+            style={{ width: 64, height: 64, background: 'var(--bg2)', color: 'var(--text3)' }}
+          >
+            <i className={`fas ${history ? 'fa-history' : 'fa-box-open'} fa-lg`} aria-hidden="true"></i>
+          </div>
+          <h5 className="fw-bold mb-1" style={{ color: 'var(--text)' }}>
+            {history ? t('no_order_history') : t('no_active_orders')}
+          </h5>
+          <p className="text-muted small mb-3">
+            {history ? t('no_order_history_desc') : t('no_active_orders_desc')}
+          </p>
+          {!history && (
+            <Link href="/shop" className="btn btn-primary rounded-pill px-4 fw-semibold">
+              <i className="fas fa-shopping-bag me-2"></i>{t('start_shopping')}
+            </Link>
+          )}
         </div>
       );
     }
     return (
       <>
       <div>
-        <div className="d-flex justify-content-between align-items-center mb-3 p-3 rounded-3 flex-wrap gap-2" style={{ background: 'var(--bg2)', border: '1px solid var(--border)' }}>
+        <div
+          className="d-flex justify-content-between align-items-center mb-3 p-3 px-4 flex-wrap gap-2 shadow-sm"
+          style={{ background: 'var(--card)', border: '1px solid var(--border)', borderRadius: '14px' }}
+        >
           <div>
-            <h2 className="h6 fw-bold mb-0"><i className={`fas ${history ? 'fa-history' : 'fa-box-open'} me-2 text-primary`} aria-hidden="true"></i>{history ? t('order_history') : t('active_orders')}</h2>
-            <small className="text-muted">{items.length} {history ? 'past orders' : 'ongoing orders'}</small>
+            <h2 className="h6 fw-bold mb-0 d-flex align-items-center gap-2" style={{ color: 'var(--text)' }}>
+              <i className={`fas ${history ? 'fa-history' : 'fa-box-open'} text-primary`} aria-hidden="true"></i>
+              <span>{history ? t('order_history') : t('active_orders')}</span>
+            </h2>
+            <small className="text-muted">{items.length} {history ? 'finished order(s) in your view' : 'ongoing order(s)'}</small>
           </div>
-          <Link href={`/print-order${history ? '?history=1' : ''}`} target="_blank" className="btn btn-sm btn-primary px-3 py-2 rounded-pill">
-            <i className="fas fa-print me-2" aria-hidden="true"></i>Print {history ? 'History' : 'Orders'} Table
-          </Link>
+          <div className="d-flex align-items-center gap-2 flex-wrap">
+            {history && (
+              <button
+                type="button"
+                onClick={() => void handleClearOrderHistory()}
+                disabled={clearingHistory}
+                className="btn btn-sm btn-outline-danger px-3 py-2 rounded-pill fw-semibold d-inline-flex align-items-center gap-1"
+              >
+                <i className="fas fa-trash-alt" aria-hidden="true"></i>
+                <span>{clearingHistory ? 'Clearing...' : 'Clear All History'}</span>
+              </button>
+            )}
+            <Link href={`/print-order${history ? '?history=1' : ''}`} target="_blank" className="btn btn-sm btn-primary px-3 py-2 rounded-pill fw-semibold d-inline-flex align-items-center gap-1">
+              <i className="fas fa-print" aria-hidden="true"></i>
+              <span>Print {history ? 'History' : 'Orders'}</span>
+            </Link>
+          </div>
         </div>
 
         <div className="d-flex flex-column gap-3">
           {items.map(order => (
-            <article key={order.id} className="card mb-4 shadow-sm border-0 overflow-hidden" style={{ borderRadius: '16px', background: 'var(--bg2)' }}>
-              <div className="card-header bg-white border-bottom-0 pt-3 pb-2 px-4 d-flex justify-content-between align-items-center flex-wrap gap-2">
+            <article
+              key={order.id}
+              className="shadow-sm overflow-hidden"
+              style={{ borderRadius: '16px', background: 'var(--card)', border: '1px solid var(--border)' }}
+            >
+              <div
+                className="px-4 py-3 d-flex justify-content-between align-items-center flex-wrap gap-2"
+                style={{ background: 'var(--bg2)', borderBottom: '1px solid var(--border)' }}
+              >
                 <div>
-                  <h3 className="h6 fw-bold mb-1" style={{ color: 'var(--text1)', fontSize: '1.1rem' }}>Order {order.order_number || `#${order.id}`}</h3>
-                  <small className="text-muted" style={{ fontSize: '0.8rem' }}>
+                  <h3 className="h6 fw-bold mb-1" style={{ color: 'var(--text)', fontSize: '0.98rem' }}>
+                    Order {order.order_number || `#${order.id}`}
+                  </h3>
+                  <small className="text-muted" style={{ fontSize: '0.76rem' }}>
                     <i className="far fa-calendar-alt me-1" aria-hidden="true"></i>
                     {new Date(order.created_at).toLocaleDateString('en-US', {
                       month: 'short',
@@ -398,40 +621,41 @@ function UserPanelContent() {
                     })}
                   </small>
                 </div>
-                <div className="d-flex align-items-center gap-2">
-                  <span className={`badge px-3 py-2 rounded-pill ${order.status === 'Delivered' ? 'bg-success' : order.status === 'Cancelled' ? 'bg-danger' : order.status === 'Shipped' ? 'bg-info text-dark' : 'bg-warning text-dark'}`}>
-                    {order.status}
-                  </span>
-                </div>
+                <span
+                  className="px-3 py-1 rounded-pill fw-bold"
+                  style={{ ...getOrderBadgeStyle(order.status), fontSize: '0.72rem', letterSpacing: '0.02em' }}
+                >
+                  {order.status}
+                </span>
               </div>
 
-              <div className="card-body px-4 pt-2 pb-3">
-                <div className="mt-3">
+              <div className="p-4">
+                <div>
                   {(order.items || []).map(item => {
                     const image = item.image?.startsWith('http') || item.image?.startsWith('/')
                       ? item.image
                       : `/uploads/${item.image || ''}`;
                     return (
                       <div key={item.id} className="d-flex align-items-center mb-3 pb-3 border-bottom" style={{ borderColor: 'var(--border)' }}>
-                        <div className="me-3 flex-shrink-0 rounded-3 p-1" style={{ width: 70, height: 70, background: '#fff', boxShadow: '0 2px 5px rgba(0,0,0,0.05)' }}>
+                        <div className="me-3 flex-shrink-0 rounded-3 overflow-hidden" style={{ width: 62, height: 62, background: 'var(--bg2)', border: '1px solid var(--border)' }}>
                           {item.image ? (
-                            <img src={image} alt={item.product_name || item.name || ''} className="w-100 h-100 rounded-3" style={{ objectFit: 'cover' }} />
+                            <img src={image} alt={item.product_name || item.name || ''} className="w-100 h-100" style={{ objectFit: 'cover' }} />
                           ) : (
-                            <div className="w-100 h-100 d-flex align-items-center justify-content-center bg-light rounded-3">
+                            <div className="w-100 h-100 d-flex align-items-center justify-content-center">
                               <i className="fas fa-box text-muted" aria-hidden="true"></i>
                             </div>
                           )}
                         </div>
-                        <div className="flex-grow-1">
-                          <h4 className="h6 fw-bold mb-1" style={{ color: 'var(--text1)' }}>{item.product_name || item.name}</h4>
-                          <div className="text-muted d-flex flex-wrap align-items-center gap-2 mt-1" style={{ fontSize: '0.85rem' }}>
+                        <div className="flex-grow-1 min-w-0">
+                          <h4 className="fw-bold mb-1 text-truncate" style={{ color: 'var(--text)', fontSize: '0.88rem' }}>{item.product_name || item.name}</h4>
+                          <div className="text-muted d-flex flex-wrap align-items-center gap-2" style={{ fontSize: '0.76rem' }}>
                             <span>Qty: <strong>{item.quantity}</strong></span>
                             {item.color && <span className="badge py-1 px-2 rounded-pill bg-light text-dark border">Color: <strong>{item.color}</strong></span>}
                             {item.size && <span className="badge py-1 px-2 rounded-pill bg-light text-dark border">Size: <strong>{item.size}</strong></span>}
                             <span>Price: {Number(item.price).toLocaleString()} RWF</span>
                           </div>
                         </div>
-                        <strong className="ms-3 text-end text-nowrap" style={{ color: 'var(--text1)' }}>
+                        <strong className="ms-3 text-end text-nowrap" style={{ color: 'var(--text)', fontSize: '0.88rem' }}>
                           {(Number(item.quantity) * Number(item.price)).toLocaleString()} RWF
                         </strong>
                       </div>
@@ -451,12 +675,12 @@ function UserPanelContent() {
                         .filter(Boolean).join(', ')}
                     </strong>
                   </div>
-                  {['Cancelled', 'Auto-Cancelled', 'Declined'].includes(order.status) && (
+                  {['Cancelled', 'Auto-Cancelled', 'Declined', 'Failed'].includes(order.status) && (
                     <div>
                       <span className="text-muted d-block mb-1 small">Status &amp; Reason</span>
                       <strong className="text-danger d-block" style={{ fontSize: '0.95rem' }}>
                         <i className="fas fa-times-circle me-1" aria-hidden="true"></i>
-                        Cancelled {order.cancelled_at ? `on ${new Date(order.cancelled_at).toLocaleDateString()}` : ''}
+                        {order.status} {order.cancelled_at ? `on ${new Date(order.cancelled_at).toLocaleDateString()}` : ''}
                       </strong>
                       {order.cancel_reason && <span className="badge bg-danger-subtle text-danger border border-danger-subtle mt-1 text-wrap text-start">{order.cancel_reason}</span>}
                     </div>
@@ -488,7 +712,7 @@ function UserPanelContent() {
                         </button>
                       </>
                     )}
-                    {history && ['Delivered', 'Cancelled'].includes(order.status) && (
+                    {history && ['Delivered', 'Cancelled', 'Declined', 'Failed'].includes(order.status) && (
                       <button
                         type="button"
                         onClick={() => void handleRemoveOrder(order.id)}
@@ -552,98 +776,274 @@ function UserPanelContent() {
   return (
     <>
       <Header />
-      <div className="container py-5">
-        <div className="d-flex justify-content-between align-items-center mb-4 flex-wrap gap-2">
-          <div>
-            <div className="section-eyebrow">{t('welcome_back')}, {user?.first_name || 'Customer'}</div>
-            <h1 className="section-title mb-0">{t('my_account_orders')}</h1>
-          </div>
-          {user && (
-            <button
-              onClick={() => void logout()}
-              className="btn btn-outline-danger fw-bold text-decoration-none"
-              style={{ minWidth: 120, padding: '.65rem 1.25rem', borderRadius: 9, fontSize: '.82rem' }}
-            >
-              <i className="fas fa-sign-out-alt me-1" aria-hidden="true"></i>{t('logout')}
-            </button>
-          )}
-        </div>
-
+      <div className="container py-4 py-md-5" style={{ maxWidth: '1080px' }}>
         {authLoading ? (
           <div className="text-center py-5"><span className="spinner-border text-primary" role="status" /></div>
         ) : !user ? (
-          <div className="text-center py-5 admin-card">
+          <div
+            className="text-center py-5 px-4 shadow-sm mx-auto"
+            style={{ maxWidth: '520px', background: 'var(--card)', border: '1px solid var(--border)', borderRadius: '18px' }}
+          >
             {accountDeleteSuccess ? (
               <>
+                <div className="mx-auto mb-3 d-flex align-items-center justify-content-center rounded-circle" style={{ width: 64, height: 64, background: '#dcfce7', color: '#166534' }}>
+                  <i className="fas fa-check fa-lg" aria-hidden="true"></i>
+                </div>
                 <h2 className="h5 fw-bold text-success">Account deleted</h2>
-                <p className="text-muted">{accountDeleteMessage}</p>
-                <Link href="/" className="btn btn-primary rounded-pill px-4">Continue to store</Link>
+                <p className="text-muted small">{accountDeleteMessage}</p>
+                <Link href="/" className="btn btn-primary rounded-pill px-4 fw-semibold">Continue to store</Link>
               </>
             ) : (
               <>
+                <div className="mx-auto mb-3 d-flex align-items-center justify-content-center rounded-circle" style={{ width: 64, height: 64, background: 'rgba(37,99,235,0.1)', color: '#2563eb' }}>
+                  <i className="fas fa-user fa-lg" aria-hidden="true"></i>
+                </div>
                 <h2 className="h5 fw-bold">Sign in to your account</h2>
-                <p className="text-muted">View your orders, history, and account settings.</p>
-                <Link href="/login?redirect=%2Fuser" className="btn btn-primary rounded-pill px-4">Sign In</Link>
+                <p className="text-muted small">View your orders, history, notifications, and account settings.</p>
+                <Link href="/login?redirect=%2Fuser" className="btn btn-primary rounded-pill px-4 fw-semibold">Sign In</Link>
               </>
             )}
           </div>
         ) : (
           <>
-            <div className="row">
-              <div className="col-lg-8 mx-auto">
-            <nav className="nav nav-pills mb-4" aria-label="Account sections" style={{ background: 'var(--bg2)', padding: '5px', borderRadius: '12px', display: 'inline-flex' }}>
-              {([
-                ['active', <><i className="fas fa-box me-2" aria-hidden="true"></i>{t('active_orders')} ({activeOrders.length})</>],
-                ['history', <><i className="fas fa-history me-2" aria-hidden="true"></i>{t('order_history')} ({historyOrders.length})</>],
-                ['notifications', <><i className="fas fa-bell me-2" aria-hidden="true"></i>Notifications</>],
-                ['profile', <><i className="fas fa-user-cog me-2" aria-hidden="true"></i>{t('profile_settings')}</>],
-              ] as [AccountTab, React.ReactNode][]).map(([tab, label]) => (
-                <button
-                  key={tab}
-                  type="button"
-                  className={`nav-link fw-bold px-3 px-md-4 py-2 ${activeTab === tab ? 'active' : ''}`}
-                  onClick={() => setActiveTab(tab)}
-                  aria-current={activeTab === tab ? 'page' : undefined}
-                  style={{
-                    borderRadius: '8px',
-                    color: activeTab === tab ? '#fff' : 'var(--text)',
-                  }}
-                >
-                  {label}
-                </button>
-              ))}
-            </nav>
+            {/* ===== PROFILE HERO SUMMARY CARD ===== */}
+            <div
+              className="p-4 mb-4 shadow-sm position-relative overflow-hidden"
+              style={{
+                borderRadius: '18px',
+                background: 'linear-gradient(135deg, #0f172a 0%, #1e3a8a 60%, #2563eb 100%)',
+                color: '#ffffff',
+              }}
+            >
+              <div className="d-flex flex-wrap justify-content-between align-items-center gap-3 position-relative" style={{ zIndex: 1 }}>
+                <div className="d-flex align-items-center gap-3">
+                  <div
+                    className="rounded-circle d-flex align-items-center justify-content-center overflow-hidden flex-shrink-0"
+                    style={{
+                      width: 68,
+                      height: 68,
+                      background: 'rgba(255,255,255,0.16)',
+                      border: '2px solid rgba(255,255,255,0.35)',
+                      fontSize: '1.45rem',
+                      fontWeight: 800,
+                    }}
+                  >
+                    {user.profile_picture ? (
+                      <img
+                        src={user.profile_picture.startsWith('/') ? user.profile_picture : `/uploads/${user.profile_picture}`}
+                        alt=""
+                        style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                      />
+                    ) : (
+                      <span>{(user.first_name?.[0] || 'U').toUpperCase()}{(user.last_name?.[0] || '').toUpperCase()}</span>
+                    )}
+                  </div>
+                  <div>
+                    <div className="text-uppercase fw-bold" style={{ fontSize: '0.68rem', letterSpacing: '0.08em', color: '#bfdbfe' }}>
+                      {t('welcome_back')}
+                    </div>
+                    <h1 className="h4 fw-bold mb-1 text-white">
+                      {user.first_name} {user.last_name}
+                    </h1>
+                    <div className="d-flex flex-wrap align-items-center gap-3" style={{ fontSize: '0.8rem', color: 'rgba(255,255,255,0.82)' }}>
+                      <span><i className="fas fa-envelope me-1" aria-hidden="true"></i>{user.email}</span>
+                      {user.phone && <span><i className="fas fa-phone-alt me-1" aria-hidden="true"></i>{user.phone}</span>}
+                    </div>
+                  </div>
+                </div>
+                <div className="d-flex align-items-center gap-2">
+                  <Link
+                    href="/shop"
+                    className="btn btn-sm fw-semibold px-3 py-2 rounded-pill text-decoration-none"
+                    style={{ background: 'rgba(255,255,255,0.16)', color: '#fff', border: '1px solid rgba(255,255,255,0.28)' }}
+                  >
+                    <i className="fas fa-shopping-bag me-1" aria-hidden="true"></i> Shop
+                  </Link>
+                  <button
+                    type="button"
+                    onClick={() => void logout()}
+                    className="btn btn-sm fw-bold px-4 py-2 rounded-pill"
+                    style={{ background: '#ffffff', color: '#dc2626', border: 'none' }}
+                  >
+                    {t('logout')}
+                  </button>
+                </div>
+              </div>
+
+              {/* Quick Stats Strip */}
+              <div className="row g-2 mt-4">
+                <div className="col-4">
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('active')}
+                    className="w-100 text-start border-0 rounded-3 p-3"
+                    style={{ background: 'rgba(255,255,255,0.12)', color: '#fff', cursor: 'pointer' }}
+                  >
+                    <div style={{ fontSize: '0.68rem', textTransform: 'uppercase', letterSpacing: '0.05em', color: '#bfdbfe' }}>Active Orders</div>
+                    <div className="fs-4 fw-bold lh-1 mt-1">{activeOrders.length}</div>
+                  </button>
+                </div>
+                <div className="col-4">
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('history')}
+                    className="w-100 text-start border-0 rounded-3 p-3"
+                    style={{ background: 'rgba(255,255,255,0.12)', color: '#fff', cursor: 'pointer' }}
+                  >
+                    <div style={{ fontSize: '0.68rem', textTransform: 'uppercase', letterSpacing: '0.05em', color: '#bfdbfe' }}>Order History</div>
+                    <div className="fs-4 fw-bold lh-1 mt-1">{historyOrders.length}</div>
+                  </button>
+                </div>
+                <div className="col-4">
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('notifications')}
+                    className="w-100 text-start border-0 rounded-3 p-3"
+                    style={{ background: 'rgba(255,255,255,0.12)', color: '#fff', cursor: 'pointer' }}
+                  >
+                    <div style={{ fontSize: '0.68rem', textTransform: 'uppercase', letterSpacing: '0.05em', color: '#bfdbfe' }}>Unread Alerts</div>
+                    <div className="fs-4 fw-bold lh-1 mt-1">{unreadNotifCount}</div>
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {/* ===== TAB NAVIGATION ===== */}
+            <div className="mb-4 overflow-auto pb-1">
+              <nav
+                className="nav nav-pills flex-nowrap gap-1"
+                aria-label="Account sections"
+                style={{
+                  background: 'var(--card)',
+                  border: '1px solid var(--border)',
+                  padding: '6px',
+                  borderRadius: '14px',
+                  display: 'inline-flex',
+                  minWidth: 'min(100%, max-content)',
+                }}
+              >
+                {([
+                  ['active', <><i className="fas fa-box me-2" aria-hidden="true"></i>{t('active_orders')} <span className={`badge rounded-pill ms-1 ${activeTab === 'active' ? 'bg-white text-primary' : 'bg-secondary-subtle text-secondary'}`} style={{ fontSize: '0.68rem' }}>{activeOrders.length}</span></>],
+                  ['history', <><i className="fas fa-history me-2" aria-hidden="true"></i>{t('order_history')} <span className={`badge rounded-pill ms-1 ${activeTab === 'history' ? 'bg-white text-primary' : 'bg-secondary-subtle text-secondary'}`} style={{ fontSize: '0.68rem' }}>{historyOrders.length}</span></>],
+                  ['notifications', <><i className="fas fa-bell me-2" aria-hidden="true"></i>Notifications {notifications.length > 0 && <span className={`badge rounded-pill ms-1 ${activeTab === 'notifications' ? 'bg-white text-primary' : unreadNotifCount > 0 ? 'bg-danger text-white' : 'bg-secondary-subtle text-secondary'}`} style={{ fontSize: '0.68rem' }}>{unreadNotifCount || notifications.length}</span>}</>],
+                  ['profile', <><i className="fas fa-user-cog me-2" aria-hidden="true"></i>{t('profile_settings')}</>],
+                ] as [AccountTab, React.ReactNode][]).map(([tab, label]) => (
+                  <button
+                    key={tab}
+                    type="button"
+                    className={`nav-link fw-semibold px-3 px-md-4 py-2 text-nowrap ${activeTab === tab ? 'active' : ''}`}
+                    onClick={() => setActiveTab(tab)}
+                    aria-current={activeTab === tab ? 'page' : undefined}
+                    style={{
+                      borderRadius: '10px',
+                      fontSize: '0.84rem',
+                      color: activeTab === tab ? '#fff' : 'var(--text)',
+                      background: activeTab === tab ? '#2563eb' : 'transparent',
+                    }}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </nav>
+            </div>
 
             {activeTab === 'active' && renderOrderList(activeOrders, false)}
             {activeTab === 'history' && renderOrderList(historyOrders, true)}
 
             {activeTab === 'notifications' && (
               <section>
-                {notificationsError && <div className="alert alert-danger" role="alert">{notificationsError}</div>}
+                <div
+                  className="d-flex justify-content-between align-items-center mb-3 p-3 px-4 flex-wrap gap-2 shadow-sm"
+                  style={{ background: 'var(--card)', border: '1px solid var(--border)', borderRadius: '14px' }}
+                >
+                  <div>
+                    <h2 className="h6 fw-bold mb-0 d-flex align-items-center gap-2" style={{ color: 'var(--text)' }}>
+                      <i className="fas fa-bell text-primary" aria-hidden="true"></i>
+                      <span>Notifications</span>
+                    </h2>
+                    <small className="text-muted">
+                      {notifications.length} notification(s) · {unreadNotifCount} unread
+                    </small>
+                  </div>
+                  <div className="d-flex align-items-center gap-2 flex-wrap">
+                    {unreadNotifCount > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => void handleMarkAllNotificationsRead()}
+                        disabled={markingAllRead}
+                        className="btn btn-sm btn-outline-primary px-3 py-2 rounded-pill fw-semibold d-inline-flex align-items-center gap-1"
+                      >
+                        <i className="fas fa-check-double" aria-hidden="true"></i>
+                        <span>{markingAllRead ? 'Updating...' : 'Mark All Read'}</span>
+                      </button>
+                    )}
+                    {notifications.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => void handleClearAllNotifications()}
+                        disabled={clearingNotifications}
+                        className="btn btn-sm btn-outline-danger px-3 py-2 rounded-pill fw-semibold d-inline-flex align-items-center gap-1"
+                      >
+                        <i className="fas fa-trash-alt" aria-hidden="true"></i>
+                        <span>{clearingNotifications ? 'Clearing...' : 'Clear All'}</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {notificationsError && <div className="alert alert-danger rounded-3" role="alert">{notificationsError}</div>}
                 {loadingNotifications ? (
                   <div className="text-center py-5"><span className="spinner-border text-primary" role="status" /></div>
                 ) : notifications.length === 0 && !notificationsError ? (
-                  <div className="text-center py-5 admin-card">
-                    <i className="fas fa-bell-slash text-muted mb-3" style={{ fontSize: '3rem', opacity: 0.35 }} aria-hidden="true"></i>
-                    <h2 className="h5 fw-bold">No notifications</h2>
-                    <p className="text-muted mb-0">New product and store updates will appear here.</p>
+                  <div
+                    className="text-center py-5 px-4 shadow-sm"
+                    style={{ background: 'var(--card)', border: '1px solid var(--border)', borderRadius: '16px' }}
+                  >
+                    <div
+                      className="mx-auto mb-3 d-flex align-items-center justify-content-center rounded-circle"
+                      style={{ width: 64, height: 64, background: 'var(--bg2)', color: 'var(--text3)' }}
+                    >
+                      <i className="fas fa-bell-slash fa-lg" aria-hidden="true"></i>
+                    </div>
+                    <h2 className="h5 fw-bold mb-1" style={{ color: 'var(--text)' }}>No notifications</h2>
+                    <p className="text-muted small mb-0">New product and store updates will appear here.</p>
                   </div>
                 ) : (
-                  <div className="admin-card p-0 overflow-hidden">
-                    {notifications.map(notification => {
+                  <div
+                    className="shadow-sm overflow-hidden"
+                    style={{ background: 'var(--card)', border: '1px solid var(--border)', borderRadius: '16px' }}
+                  >
+                    {notifications.map((notification, idx) => {
                       const safeLink = getSafeNotificationLink(notification.link);
                       return (
-                        <article key={notification.id} className="p-3 border-bottom d-flex flex-wrap justify-content-between align-items-center gap-3" style={{ background: notification.is_read ? 'transparent' : 'rgba(251,124,0,0.06)' }}>
+                        <article
+                          key={notification.id}
+                          className={`p-3 px-4 d-flex flex-wrap justify-content-between align-items-center gap-3${idx < notifications.length - 1 ? ' border-bottom' : ''}`}
+                          style={{
+                            borderColor: 'var(--border)',
+                            background: notification.is_read ? 'transparent' : 'rgba(37, 99, 235, 0.05)',
+                          }}
+                        >
                           <div className="d-flex align-items-start gap-3">
-                            <i className="fas fa-bell text-primary mt-1" aria-hidden="true"></i>
+                            <div
+                              className="rounded-circle d-flex align-items-center justify-content-center flex-shrink-0"
+                              style={{
+                                width: 38,
+                                height: 38,
+                                background: notification.is_read ? 'var(--bg2)' : 'rgba(37, 99, 235, 0.12)',
+                                color: notification.is_read ? 'var(--text3)' : '#2563eb',
+                              }}
+                            >
+                              <i className="fas fa-bell" aria-hidden="true"></i>
+                            </div>
                             <div>
-                              <p className="mb-1 fw-semibold">{notification.message}</p>
-                              <small className="text-muted">{new Date(notification.created_at).toLocaleString()}</small>
-                              {!notification.is_read && <span className="badge bg-primary ms-2">New</span>}
+                              <p className="mb-1 fw-semibold" style={{ fontSize: '0.88rem', color: 'var(--text)' }}>{notification.message}</p>
+                              <small className="text-muted" style={{ fontSize: '0.75rem' }}>{new Date(notification.created_at).toLocaleString()}</small>
+                              {!notification.is_read && <span className="badge bg-primary ms-2 rounded-pill" style={{ fontSize: '0.62rem' }}>New</span>}
                             </div>
                           </div>
                           <div className="d-flex gap-2">
-                            <a href={safeLink} className="btn btn-sm btn-outline-primary rounded-pill px-3" target={safeLink.startsWith(window.location.origin) ? undefined : '_blank'} rel="noopener noreferrer">
+                            <a href={safeLink} className="btn btn-sm btn-outline-primary rounded-pill px-3 fw-semibold" target={safeLink.startsWith(window.location.origin) ? undefined : '_blank'} rel="noopener noreferrer">
                               View
                             </a>
                             {!notification.is_read && (
@@ -661,144 +1061,160 @@ function UserPanelContent() {
             )}
 
             {activeTab === 'profile' && (
-              <div>
-              <section className="admin-card p-4 shadow-sm" style={{ background: 'var(--card)', borderRadius: '14px', border: '1px solid var(--border)' }}>
-                <div className="d-flex align-items-center gap-3 mb-4">
-                  <div className="rounded-circle d-flex align-items-center justify-content-center overflow-hidden bg-light" style={{ width: 72, height: 72, flexShrink: 0 }}>
-                    {user.profile_picture ? <img src={user.profile_picture.startsWith('/') ? user.profile_picture : `/uploads/${user.profile_picture}`} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} /> : <i className="fas fa-user fa-2x text-muted" aria-hidden="true"></i>}
-                  </div>
-                  <div><h2 className="h5 fw-bold mb-1">{t('profile_settings')}</h2><p className="small text-muted mb-0">Manage your profile picture and account contact information.</p></div>
+              <div className="row g-4">
+                <div className="col-lg-7">
+                  <section className="p-4 shadow-sm h-100" style={{ background: 'var(--card)', borderRadius: '16px', border: '1px solid var(--border)' }}>
+                    <div className="d-flex align-items-center gap-3 mb-4 pb-3 border-bottom" style={{ borderColor: 'var(--border)' }}>
+                      <div className="rounded-circle d-flex align-items-center justify-content-center overflow-hidden flex-shrink-0" style={{ width: 64, height: 64, background: 'var(--bg2)', border: '1px solid var(--border)' }}>
+                        {user.profile_picture ? <img src={user.profile_picture.startsWith('/') ? user.profile_picture : `/uploads/${user.profile_picture}`} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} /> : <i className="fas fa-user fa-lg text-muted" aria-hidden="true"></i>}
+                      </div>
+                      <div>
+                        <h2 className="h6 fw-bold mb-1" style={{ color: 'var(--text)' }}>{t('profile_settings')}</h2>
+                        <p className="small text-muted mb-0">Update your name and contact phone number.</p>
+                      </div>
+                    </div>
+                    <div className="row g-3">
+                      <div className="col-sm-6">
+                        <label htmlFor="profile-first-name" className="form-label small fw-bold text-muted">{t('first_name')}</label>
+                        <input id="profile-first-name" type="text" className="form-control" value={firstName} onChange={event => setFirstName(event.target.value)} required />
+                      </div>
+                      <div className="col-sm-6">
+                        <label htmlFor="profile-last-name" className="form-label small fw-bold text-muted">{t('last_name')}</label>
+                        <input id="profile-last-name" type="text" className="form-control" value={lastName} onChange={event => setLastName(event.target.value)} required />
+                      </div>
+                      <div className="col-12">
+                        <label htmlFor="profile-email" className="form-label small fw-bold text-muted">{t('email_address')}</label>
+                        <input id="profile-email" type="email" className="form-control" value={user.email} readOnly disabled />
+                      </div>
+                      <div className="col-12">
+                        <label htmlFor="profile-phone" className="form-label small fw-bold text-muted">{t('phone_number')}</label>
+                        <input id="profile-phone" type="tel" className="form-control" value={phone} onChange={event => setPhone(event.target.value)} />
+                      </div>
+                    </div>
+                    {profileMessage && <p className={`small mt-3 mb-0 ${profileSaved ? 'text-success' : 'text-danger'}`} role="status">{profileMessage}</p>}
+                    <button type="button" onClick={() => void handleSaveProfile()} disabled={profileSaving || !firstName.trim() || !lastName.trim()} className="btn btn-primary mt-4 px-4 fw-bold rounded-pill">
+                      {profileSaving ? 'Saving...' : t('save_changes')}
+                    </button>
+                  </section>
                 </div>
-                <div className="row g-3">
-                  <div className="col-sm-6">
-                    <label htmlFor="profile-first-name" className="form-label small fw-bold text-muted">{t('first_name')}</label>
-                    <input id="profile-first-name" type="text" className="form-control" value={firstName} onChange={event => setFirstName(event.target.value)} required />
-                  </div>
-                  <div className="col-sm-6">
-                    <label htmlFor="profile-last-name" className="form-label small fw-bold text-muted">{t('last_name')}</label>
-                    <input id="profile-last-name" type="text" className="form-control" value={lastName} onChange={event => setLastName(event.target.value)} required />
-                  </div>
-                  <div className="col-12">
-                    <label htmlFor="profile-email" className="form-label small fw-bold text-muted">{t('email_address')}</label>
-                    <input id="profile-email" type="email" className="form-control" value={user.email} readOnly disabled />
-                  </div>
-                  <div className="col-12">
-                    <label htmlFor="profile-phone" className="form-label small fw-bold text-muted">{t('phone_number')}</label>
-                    <input id="profile-phone" type="tel" className="form-control" value={phone} onChange={event => setPhone(event.target.value)} />
-                  </div>
+
+                <div className="col-lg-5 d-flex flex-column gap-4">
+                  <section className="p-4 shadow-sm" aria-labelledby="profile-picture-heading" style={{ background: 'var(--card)', borderRadius: '16px', border: '1px solid var(--border)' }}>
+                    <h2 id="profile-picture-heading" className="h6 fw-bold mb-1" style={{ color: 'var(--text)' }}>
+                      <i className="fas fa-camera text-primary me-2" aria-hidden="true"></i>Profile picture
+                    </h2>
+                    <p className="small text-muted mb-3">JPEG, PNG, GIF, or WebP (max 5 MB).</p>
+                    <input
+                      key={user.profile_picture || 'profile-picture-file'}
+                      id="profile-picture-file"
+                      type="file"
+                      className="form-control form-control-sm"
+                      accept="image/jpeg,image/png,image/gif,image/webp"
+                      onChange={event => {
+                        const file = event.target.files?.[0] || null;
+                        setProfilePictureMessage('');
+                        setProfilePictureSaved(false);
+                        if (file && file.size > 5 * 1024 * 1024) {
+                          setProfilePictureFile(null);
+                          setProfilePictureMessage('Profile pictures must be 5 MB or smaller.');
+                        } else if (file && !['image/jpeg', 'image/png', 'image/gif', 'image/webp'].includes(file.type)) {
+                          setProfilePictureFile(null);
+                          setProfilePictureMessage('Choose a valid JPEG, PNG, GIF, or WebP image.');
+                        } else {
+                          setProfilePictureFile(file);
+                        }
+                      }}
+                    />
+                    {profilePictureMessage && (
+                      <p className={`small mt-2 mb-0 ${profilePictureSaved ? 'text-success' : 'text-danger'}`} role={profilePictureSaved ? 'status' : 'alert'}>
+                        {profilePictureMessage}
+                      </p>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => void handleUploadProfilePicture()}
+                      disabled={!profilePictureFile || profilePictureSaving}
+                      className="btn btn-sm btn-primary mt-3 px-4 fw-bold rounded-pill"
+                    >
+                      {profilePictureSaving ? 'Uploading...' : 'Upload picture'}
+                    </button>
+                  </section>
+
+                  <section className="p-4 shadow-sm" aria-labelledby="password-heading" style={{ background: 'var(--card)', borderRadius: '16px', border: '1px solid var(--border)' }}>
+                    <h2 id="password-heading" className="h6 fw-bold mb-1" style={{ color: 'var(--text)' }}>
+                      <i className="fas fa-lock text-primary me-2" aria-hidden="true"></i>Change password
+                    </h2>
+                    <p className="small text-muted mb-3">Min 8 chars with uppercase, number, and symbol.</p>
+                    <input
+                      id="account-new-password"
+                      type="password"
+                      className="form-control form-control-sm"
+                      placeholder="Enter new password"
+                      value={newPassword}
+                      onChange={event => setNewPassword(event.target.value)}
+                      autoComplete="new-password"
+                    />
+                    {passwordMessage && (
+                      <p className={`small mt-2 mb-0 ${passwordSaved ? 'text-success' : 'text-danger'}`} role={passwordSaved ? 'status' : 'alert'}>
+                        {passwordMessage}
+                      </p>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => void handleChangePassword()}
+                      disabled={passwordSaving || !newPassword}
+                      className="btn btn-sm btn-primary mt-3 px-4 fw-bold rounded-pill"
+                    >
+                      {passwordSaving ? 'Updating...' : 'Change password'}
+                    </button>
+                  </section>
                 </div>
-                {profileMessage && <p className={`small mt-3 mb-0 ${profileSaved ? 'text-success' : 'text-danger'}`} role="status">{profileMessage}</p>}
-                <button type="button" onClick={() => void handleSaveProfile()} disabled={profileSaving || !firstName.trim() || !lastName.trim()} className="btn btn-primary mt-3 px-4 fw-bold" style={{ borderRadius: '50px' }}>
-                  {profileSaving ? 'Saving...' : t('save_changes')}
-                </button>
-              </section>
 
-              <section className="admin-card p-4 shadow-sm mt-4" aria-labelledby="profile-picture-heading">
-                <h2 id="profile-picture-heading" className="h5 fw-bold mb-2">Profile picture</h2>
-                <p className="small text-muted">Upload a JPEG, PNG, GIF, or WebP image (5 MB maximum).</p>
-                <label htmlFor="profile-picture-file" className="form-label small fw-bold text-muted">Choose an image</label>
-                <input
-                  key={user.profile_picture || 'profile-picture-file'}
-                  id="profile-picture-file"
-                  type="file"
-                  className="form-control"
-                  accept="image/jpeg,image/png,image/gif,image/webp"
-                  onChange={event => {
-                    const file = event.target.files?.[0] || null;
-                    setProfilePictureMessage('');
-                    setProfilePictureSaved(false);
-                    if (file && file.size > 5 * 1024 * 1024) {
-                      setProfilePictureFile(null);
-                      setProfilePictureMessage('Profile pictures must be 5 MB or smaller.');
-                    } else if (file && !['image/jpeg', 'image/png', 'image/gif', 'image/webp'].includes(file.type)) {
-                      setProfilePictureFile(null);
-                      setProfilePictureMessage('Choose a valid JPEG, PNG, GIF, or WebP image.');
-                    } else {
-                      setProfilePictureFile(file);
-                    }
-                  }}
-                />
-                {profilePictureMessage && (
-                  <p className={`small mt-3 mb-0 ${profilePictureSaved ? 'text-success' : 'text-danger'}`} role={profilePictureSaved ? 'status' : 'alert'}>
-                    {profilePictureMessage}
-                  </p>
-                )}
-                <button
-                  type="button"
-                  onClick={() => void handleUploadProfilePicture()}
-                  disabled={!profilePictureFile || profilePictureSaving}
-                  className="btn btn-primary mt-3 px-4 fw-bold"
-                  style={{ borderRadius: '50px' }}
-                >
-                  {profilePictureSaving ? 'Uploading...' : 'Upload picture'}
-                </button>
-              </section>
-
-              <section className="admin-card p-4 shadow-sm mt-4" aria-labelledby="password-heading">
-                <h2 id="password-heading" className="h5 fw-bold mb-2">Change password</h2>
-                <p className="small text-muted">Use at least 8 characters, including an uppercase letter, a number, and a special character.</p>
-                <label htmlFor="account-new-password" className="form-label small fw-bold text-muted">New password</label>
-                <input
-                  id="account-new-password"
-                  type="password"
-                  className="form-control"
-                  value={newPassword}
-                  onChange={event => setNewPassword(event.target.value)}
-                  autoComplete="new-password"
-                />
-                {passwordMessage && (
-                  <p className={`small mt-3 mb-0 ${passwordSaved ? 'text-success' : 'text-danger'}`} role={passwordSaved ? 'status' : 'alert'}>
-                    {passwordMessage}
-                  </p>
-                )}
-                <button
-                  type="button"
-                  onClick={() => void handleChangePassword()}
-                  disabled={passwordSaving || !newPassword}
-                  className="btn btn-primary mt-3 px-4 fw-bold"
-                  style={{ borderRadius: '50px' }}
-                >
-                  {passwordSaving ? 'Updating...' : 'Change password'}
-                </button>
-              </section>
-
-              <section className="card mt-4 border-0 shadow-sm" aria-labelledby="delete-account-heading" style={{ borderRadius: '16px', background: 'var(--bg2)', borderLeft: '4px solid #ef4444' }}>
-                <div className="card-body p-4">
-                  <h2 id="delete-account-heading" className="h5 fw-bold text-danger mb-2">
-                    <i className="fas fa-exclamation-triangle me-2" aria-hidden="true"></i>Delete account
-                  </h2>
-                  <p className="small text-muted">
-                    Permanently delete your account and personal profile. Your past orders will remain preserved for fulfillment and accounting.
-                  </p>
-                  <label htmlFor="delete-account-password" className="form-label small fw-bold text-muted">Current password</label>
-                  <input
-                    id="delete-account-password"
-                    type="password"
-                    className="form-control"
-                    value={confirmDeletePassword}
-                    onChange={event => setConfirmDeletePassword(event.target.value)}
-                    autoComplete="current-password"
-                  />
-                  {accountDeleteMessage && (
-                    <p className={`small mt-3 mb-0 ${accountDeleteSuccess ? 'text-success' : 'text-danger'}`} role={accountDeleteSuccess ? 'status' : 'alert'}>
-                      {accountDeleteMessage}
-                    </p>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => void handleDeleteAccount()}
-                    disabled={deletingAccount || !confirmDeletePassword}
-                    className="btn btn-outline-danger mt-3 px-4 fw-bold"
-                    style={{ borderRadius: '50px' }}
-                  >
-                    {deletingAccount ? 'Deleting account...' : 'Delete my account'}
-                  </button>
+                <div className="col-12">
+                  <section className="p-4 shadow-sm" aria-labelledby="delete-account-heading" style={{ borderRadius: '16px', background: 'var(--card)', border: '1px solid var(--border)', borderLeft: '4px solid #ef4444' }}>
+                    <div className="d-flex flex-wrap justify-content-between align-items-end gap-3">
+                      <div style={{ maxWidth: '520px' }}>
+                        <h2 id="delete-account-heading" className="h6 fw-bold text-danger mb-1">
+                          <i className="fas fa-exclamation-triangle me-2" aria-hidden="true"></i>Delete account
+                        </h2>
+                        <p className="small text-muted mb-0">
+                          Permanently delete your account and personal profile. Past orders remain preserved for store fulfillment and accounting.
+                        </p>
+                      </div>
+                      <div className="d-flex flex-wrap align-items-end gap-2">
+                        <div>
+                          <label htmlFor="delete-account-password" className="form-label small fw-bold text-muted mb-1">Current password</label>
+                          <input
+                            id="delete-account-password"
+                            type="password"
+                            className="form-control form-control-sm"
+                            placeholder="Confirm password"
+                            value={confirmDeletePassword}
+                            onChange={event => setConfirmDeletePassword(event.target.value)}
+                            autoComplete="current-password"
+                            style={{ minWidth: '210px' }}
+                          />
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => void handleDeleteAccount()}
+                          disabled={deletingAccount || !confirmDeletePassword}
+                          className="btn btn-sm btn-outline-danger px-4 fw-bold rounded-pill"
+                          style={{ height: '34px' }}
+                        >
+                          {deletingAccount ? 'Deleting...' : 'Delete my account'}
+                        </button>
+                      </div>
+                    </div>
+                    {accountDeleteMessage && (
+                      <p className={`small mt-2 mb-0 ${accountDeleteSuccess ? 'text-success' : 'text-danger'}`} role={accountDeleteSuccess ? 'status' : 'alert'}>
+                        {accountDeleteMessage}
+                      </p>
+                    )}
+                  </section>
                 </div>
-              </section>
               </div>
             )}
-              </div>
-            </div>
           </>
         )}
       </div>

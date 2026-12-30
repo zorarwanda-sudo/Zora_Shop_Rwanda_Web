@@ -304,21 +304,27 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     </div>
                     <table width='100%' cellpadding='0' cellspacing='0' style='border-collapse: collapse; font-size: 14px;'>";
 
-                foreach ($cart_items as $itm) {
-                    $details = [];
-                    if (!empty($itm['color'])) $details[] = "Color: " . htmlspecialchars($itm['color']);
-                    if (!empty($itm['size'])) $details[] = "Size: " . htmlspecialchars($itm['size']);
-                    $detail_str = !empty($details) ? "<br><small style='color:#64748b; font-size: 12px;'>" . implode(" &bull; ", $details) . "</small>" : "";
-                    
-                    $order_body .= "<tr>
-                        <td style='padding: 10px 0; border-bottom: 1px solid #f1f5f9; color: #1e293b;'>
-                            <strong>" . htmlspecialchars($itm['name']) . "</strong>" . $detail_str . "<br>
-                            <span style='color: #64748b; font-size: 12px;'>Qty: " . (int)$itm['qty'] . " &times; " . number_format($itm['price'], 0) . " RWF</span>
-                        </td>
-                        <td style='padding: 10px 0; border-bottom: 1px solid #f1f5f9; text-align: right; font-weight: 600; color: #0f172a;'>
-                            " . number_format($itm['qty'] * $itm['price'], 0) . " RWF
-                        </td>
-                    </tr>";
+                $embedded_images = [];
+                $items_rows_html = zora_build_order_email_items_rows($conn, $order_id, $embedded_images);
+                if ($items_rows_html !== '') {
+                    $order_body .= $items_rows_html;
+                } else {
+                    foreach ($cart_items as $itm) {
+                        $details = [];
+                        if (!empty($itm['color'])) $details[] = "Color: " . htmlspecialchars($itm['color']);
+                        if (!empty($itm['size'])) $details[] = "Size: " . htmlspecialchars($itm['size']);
+                        $detail_str = !empty($details) ? "<br><small style='color:#64748b; font-size: 12px;'>" . implode(" &bull; ", $details) . "</small>" : "";
+                        
+                        $order_body .= "<tr>
+                            <td style='padding: 10px 0; border-bottom: 1px solid #f1f5f9; color: #1e293b;'>
+                                <strong>" . htmlspecialchars($itm['name']) . "</strong>" . $detail_str . "<br>
+                                <span style='color: #64748b; font-size: 12px;'>Qty: " . (int)$itm['qty'] . " &times; " . number_format($itm['price'], 0) . " RWF</span>
+                            </td>
+                            <td style='padding: 10px 0; border-bottom: 1px solid #f1f5f9; text-align: right; font-weight: 600; color: #0f172a;'>
+                                " . number_format($itm['qty'] * $itm['price'], 0) . " RWF
+                            </td>
+                        </tr>";
+                    }
                 }
 
                 $order_body .= "</table>
@@ -342,8 +348,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
                 $html = build_branded_email_template("Order Confirmation #" . $order_number, $first_name, $order_body, "Track Your Order", $track_link);
 
-                // Send email
-                sendMail($to, $first_name, $subject, $html);
+                // Send email with embedded product thumbnails
+                sendMail($to, $first_name, $subject, $html, $embedded_images);
             }
 
             if (isset($_POST['ajax'])) {

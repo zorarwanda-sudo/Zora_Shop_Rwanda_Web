@@ -4,6 +4,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import type { Rider } from '@/types';
 import Swal from 'sweetalert2';
 import ActionMenu from '@/components/admin/ActionMenu';
+import { AdminPagination, usePagination } from '@/components/admin/AdminPagination';
 
 function cleanWhatsappPhone(phone?: string) {
   let digits = (phone || '').replace(/[^0-9]/g, '');
@@ -73,6 +74,8 @@ export default function AdminRidersPage() {
       `${r.first_name} ${r.last_name} ${r.email} ${r.phone || ''}`.toLowerCase().includes(q)
     );
   }, [riders, search]);
+
+  const ridersPager = usePagination(filteredRiders, 12);
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -288,13 +291,14 @@ export default function AdminRidersPage() {
                   </td>
                 </tr>
               ) : (
-                filteredRiders.map((row, idx) => {
+                ridersPager.paginatedItems.map((row, idx) => {
+                  const rowNum = ridersPager.startIndex + idx + 1;
                   const total = Number(row.active_deliveries ?? 0);
                   const waPhone = cleanWhatsappPhone(row.phone);
                   const initials = `${row.first_name?.[0] || ''}${row.last_name?.[0] || ''}`.toUpperCase() || 'RD';
                   return (
                     <tr key={row.id}>
-                      <td className="text-muted fw-bold">{idx + 1}</td>
+                      <td className="text-muted fw-bold">{rowNum}</td>
                       <td>
                         <div className="d-flex align-items-center gap-3">
                           <div
@@ -407,6 +411,13 @@ export default function AdminRidersPage() {
             </tbody>
           </table>
         </div>
+        <AdminPagination
+          page={ridersPager.page}
+          pageSize={ridersPager.pageSize}
+          totalItems={ridersPager.totalItems}
+          onPageChange={ridersPager.setPage}
+          onPageSizeChange={ridersPager.setPageSize}
+        />
       </div>
 
       {/* Add Rider Modal */}

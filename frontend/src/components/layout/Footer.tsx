@@ -8,6 +8,7 @@ import { useWishlist } from '@/context/WishlistContext';
 import { useAuth } from '@/context/AuthContext';
 import { useLanguage } from '@/context/LanguageContext';
 import { AuthModal } from '@/components/auth/AuthModal';
+import { getFestiveState, SantaHat } from '@/lib/festive';
 
 export function Footer() {
   const pathname = usePathname();
@@ -19,16 +20,27 @@ export function Footer() {
   const [storeSettings, setStoreSettings] = useState<Record<string, any> | null>(null);
 
   useEffect(() => {
-    fetch('/api/admin/settings')
-      .then(r => r.json())
-      .then(d => {
-        if (d.status === 'success' && d.settings) setStoreSettings(d.settings);
-      })
-      .catch(() => {});
+    const loadSettings = () => {
+      fetch('/api/settings', { cache: 'no-store' })
+        .then(r => r.json())
+        .then(d => {
+          if (d.status === 'success' && d.settings) setStoreSettings(d.settings);
+        })
+        .catch(() => {});
+    };
+    loadSettings();
+    window.addEventListener('zora:settings-updated', loadSettings);
+    return () => window.removeEventListener('zora:settings-updated', loadSettings);
   }, []);
 
-  const holidayFooterOn = storeSettings?.footer_holiday_enabled === '1' || storeSettings?.footer_holiday_enabled === 'true';
-  const holidayStyle = storeSettings?.footer_holiday_style || 'christmas';
+  const festive = getFestiveState(storeSettings);
+  const holidayFooterOn = festive.footerOn;
+  const holidayStyle = festive.style;
+  const christmasHatOn = festive.hatOn;
+  const igUrl = storeSettings?.social_instagram || 'https://www.instagram.com/zora_shop_rwanda?igsh=amphbDMwNW1vNmdw';
+  const ttUrl = storeSettings?.social_tiktok || 'https://www.tiktok.com/@zora_shoprwanda?_r=1&_t=ZS-96MWD6meeLV';
+  const fbUrl = storeSettings?.social_facebook || '';
+  const xUrl = storeSettings?.social_twitter || '';
   const holidayLabels: Record<string, string> = {
     christmas: 'Happy Holidays & Merry Christmas',
     winter: 'Happy Holiday Season',
@@ -101,7 +113,8 @@ export function Footer() {
         <div className="container">
           <div className="row g-4">
             <div className="col-lg-4">
-              <div className="footer-brand">
+              <div className="footer-brand position-relative d-inline-flex align-items-center">
+                {christmasHatOn && <SantaHat />}
                 <img
                   src="/uploads/logo.png"
                   alt="Logo"
@@ -113,7 +126,7 @@ export function Footer() {
               </p>
               <div className="social-links mt-3">
                 <a
-                  href="https://www.instagram.com/zora_shop_rwanda?igsh=amphbDMwNW1vNmdw"
+                  href={igUrl}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="social-btn instagram text-decoration-none"
@@ -122,7 +135,7 @@ export function Footer() {
                   <i className="fab fa-instagram"></i>
                 </a>
                 <a
-                  href="https://www.tiktok.com/@zora_shoprwanda?_r=1&_t=ZS-96MWD6meeLV"
+                  href={ttUrl}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="social-btn tiktok text-decoration-none"
@@ -130,6 +143,28 @@ export function Footer() {
                 >
                   <i className="fab fa-tiktok"></i>
                 </a>
+                {fbUrl && (
+                  <a
+                    href={fbUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="social-btn facebook text-decoration-none"
+                    aria-label="Facebook"
+                  >
+                    <i className="fab fa-facebook-f"></i>
+                  </a>
+                )}
+                {xUrl && (
+                  <a
+                    href={xUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="social-btn twitter text-decoration-none"
+                    aria-label="Twitter / X"
+                  >
+                    <i className="fab fa-twitter"></i>
+                  </a>
+                )}
               </div>
             </div>
 

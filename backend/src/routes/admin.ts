@@ -768,14 +768,46 @@ router.delete('/payments/:id', async (req: AuthenticatedRequest, res: Response) 
   }
 });
 
-// GET /api/admin/roles
+// GET /api/admin/roles (staff members: admin, store_manager, data_entry — matches legacy-php-new/admin/roles.php)
 router.get('/roles', async (req: Request, res: Response) => {
   try {
     if (isDatabaseConfigured()) {
-      const users = await pgGetUsers();
-      return res.json({ status: 'success', users });
+      const includeAll = req.query.all === '1' || req.query.all === 'true';
+      const whereClause = includeAll
+        ? ''
+        : `WHERE LOWER(TRIM(u.role)) IN ('admin', 'store_manager', 'data_entry')`;
+      const result = await query(`
+        SELECT u.id, u.first_name, u.last_name, u.email, u.phone, u.role, u.profile_picture, u.created_at,
+               (SELECT COUNT(*)::int FROM products p WHERE p.created_by = u.id) AS added_products_count,
+               (SELECT COUNT(*)::int FROM products p WHERE p.created_by = u.id AND p.status = 'active') AS added_active_count,
+               (SELECT COUNT(*)::int FROM products p WHERE p.created_by = u.id AND p.status = 'draft') AS added_draft_count
+        FROM users u
+        ${whereClause}
+        ORDER BY u.created_at ASC
+      `);
+      return res.json({ status: 'success', users: result.rows });
     }
     return res.json({ status: 'success', users: SEED_USERS });
+  } catch (err: any) {
+    return res.status(500).json({ status: 'error', message: err.message });
+  }
+});
+
+// POST /api/admin/roles/bulk-delete
+router.post('/roles/bulk-delete', async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    if (req.user?.role !== 'admin') {
+      return res.status(403).json({ status: 'error', message: 'Only admins can remove staff accounts.' });
+    }
+    const ids: number[] = Array.isArray(req.body?.ids)
+      ? req.body.ids.map((id: any) => Number(id)).filter((id: number) => Number.isSafeInteger(id) && id > 0 && id !== req.user!.id)
+      : [];
+    let deleted = 0;
+    for (const id of ids) {
+      const ok = await pgDeleteUser(id);
+      if (ok) deleted++;
+    }
+    return res.json({ status: 'success', deleted });
   } catch (err: any) {
     return res.status(500).json({ status: 'error', message: err.message });
   }

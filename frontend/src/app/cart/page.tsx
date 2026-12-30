@@ -28,6 +28,8 @@ export default function CartPage() {
   const [couponMsg, setCouponMsg] = useState<{ success: boolean; text: string } | null>(null);
   const [applying, setApplying] = useState(false);
   const [relatedProducts, setRelatedProducts] = useState<Product[]>([]);
+  const [storeOrderStatus, setStoreOrderStatus] = useState<'enable' | 'disable' | 'schedule'>('enable');
+  const [storeOrderMessage, setStoreOrderMessage] = useState('Ordering is temporarily disabled.');
 
   useEffect(() => {
     fetch('/api/products?limit=4')
@@ -35,6 +37,15 @@ export default function CartPage() {
       .then(data => {
         if (data.status === 'success' && data.products) {
           setRelatedProducts(data.products);
+        }
+      })
+      .catch(() => {});
+    fetch('/api/settings')
+      .then(res => res.json())
+      .then(data => {
+        if (data?.status === 'success' && data.settings) {
+          if (data.settings.store_order_status) setStoreOrderStatus(data.settings.store_order_status);
+          if (data.settings.store_order_message) setStoreOrderMessage(data.settings.store_order_message);
         }
       })
       .catch(() => {});
@@ -55,7 +66,18 @@ export default function CartPage() {
       <Header />
 
       <div className="container py-5 cart-page">
-        <h2 className="section-title mb-4">Your Shopping Cart</h2>
+        {storeOrderStatus !== 'enable' && (
+          <div
+            className={`alert ${storeOrderStatus === 'disable' ? 'alert-danger' : 'alert-warning'} d-flex align-items-center mb-4 border-0 shadow-sm`}
+            role="alert"
+          >
+            <i className={`fas ${storeOrderStatus === 'disable' ? 'fa-ban' : 'fa-clock'} fs-4 me-3`}></i>
+            <div>
+              <strong>{t('notice')}</strong> {storeOrderMessage}
+            </div>
+          </div>
+        )}
+        <h2 className="section-title mb-4">{t('shopping_cart')}</h2>
 
         {cart.length === 0 ? (
           <div className="text-center py-5">
@@ -76,13 +98,13 @@ export default function CartPage() {
                 <div className="table-responsive">
                   <table className="table align-middle mb-0">
                     <thead>
-                      <tr className="text-muted small text-uppercase" style={{ letterSpacing: '0.5px' }}>
-                        <th>Image</th>
-                        <th>Product</th>
-                        <th>Price</th>
-                        <th>Quantity</th>
-                        <th>Subtotal</th>
-                        <th style={{ width: '50px' }}></th>
+                      <tr>
+                        <th>{t('image')}</th>
+                        <th>{t('product')}</th>
+                        <th>{t('price')}</th>
+                        <th>{t('quantity')}</th>
+                        <th>{t('subtotal')}</th>
+                        <th>{t('action')}</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -93,7 +115,7 @@ export default function CartPage() {
                               <img
                                 src={`/uploads/${item.image}`}
                                 alt={item.product.name}
-                                className="cart-product-image"
+                                style={{ width: '50px', height: '50px', objectFit: 'cover', borderRadius: '4px' }}
                                 onError={e => {
                                   (e.currentTarget as HTMLImageElement).src = '/uploads/default_product.jpg';
                                 }}
@@ -101,23 +123,35 @@ export default function CartPage() {
                             </Link>
                           </td>
                           <td>
-                            <div className="d-flex align-items-center gap-3">
-                              <div>
-                                <Link
-                                  href={productUrl(item.product_id)}
-                                  className="text-decoration-none fw-bold"
-                                  style={{ color: 'var(--text)', fontSize: '0.9rem' }}
-                                >
-                                  {item.product.name}
-                                </Link>
-                                <div className="small text-muted mt-1">
-                                  {item.color && <span className="me-2">Color: {item.color}</span>}
-                                  {item.size && <span>Size: {item.size}</span>}
-                                </div>
+                            <Link
+                              href={productUrl(item.product_id)}
+                              className="text-decoration-none notranslate fw-semibold"
+                              style={{ color: 'var(--text)', fontSize: '0.88rem' }}
+                            >
+                              {item.variant_name || item.product.name}
+                            </Link>
+                            {(item.color || item.size) && (
+                              <div className="d-flex flex-wrap gap-1 mt-1">
+                                {item.color && (
+                                  <span
+                                    className="badge py-1 px-2 rounded-pill"
+                                    style={{ background: 'var(--bg3)', color: 'var(--text)', border: '1px solid var(--border)', fontSize: '0.72rem' }}
+                                  >
+                                    <i className="fas fa-palette text-accent me-1"></i>Color: <strong className="ms-1">{item.color}</strong>
+                                  </span>
+                                )}
+                                {item.size && (
+                                  <span
+                                    className="badge py-1 px-2 rounded-pill"
+                                    style={{ background: 'var(--bg3)', color: 'var(--text)', border: '1px solid var(--border)', fontSize: '0.72rem' }}
+                                  >
+                                    <i className="fas fa-ruler text-accent me-1"></i>Size: <strong className="ms-1">{item.size}</strong>
+                                  </span>
+                                )}
                               </div>
-                            </div>
+                            )}
                           </td>
-                          <td className="fw-semibold" style={{ fontSize: '0.9rem' }}>
+                          <td className="text-nowrap" style={{ fontSize: '0.88rem' }}>
                             {item.price.toLocaleString()} RWF
                           </td>
                           <td>
@@ -128,7 +162,7 @@ export default function CartPage() {
                                 border: '1px solid var(--border)',
                                 borderRadius: '50px',
                                 overflow: 'hidden',
-                                width: '105px',
+                                width: '100px',
                                 background: 'var(--bg3)',
                                 padding: '2px'
                               }}
@@ -139,13 +173,14 @@ export default function CartPage() {
                                 style={{
                                   border: 'none',
                                   background: 'none',
-                                  padding: '4px 10px',
+                                  padding: '3px 9px',
                                   cursor: 'pointer',
                                   color: 'var(--text)',
                                   fontWeight: 700
                                 }}
+                                aria-label="Decrease quantity"
                               >
-                                -
+                                −
                               </button>
                               <span style={{ flex: 1, textAlign: 'center', fontWeight: 700, fontSize: '0.85rem' }}>
                                 {item.quantity}
@@ -156,36 +191,28 @@ export default function CartPage() {
                                 style={{
                                   border: 'none',
                                   background: 'none',
-                                  padding: '4px 10px',
+                                  padding: '3px 9px',
                                   cursor: 'pointer',
                                   color: 'var(--text)',
                                   fontWeight: 700
                                 }}
+                                aria-label="Increase quantity"
                               >
                                 +
                               </button>
                             </div>
                           </td>
-                          <td className="fw-bold" style={{ color: '#3b82f6', fontSize: '0.95rem' }}>
+                          <td className="fw-semibold text-nowrap" style={{ fontSize: '0.88rem' }}>
                             {(item.price * item.quantity).toLocaleString()} RWF
                           </td>
                           <td>
                             <button
                               type="button"
                               onClick={() => removeFromCart(item.cart_key)}
-                              className="btn btn-sm btn-outline-danger"
-                              style={{
-                                borderRadius: '50%',
-                                width: '32px',
-                                height: '32px',
-                                display: 'flex',
-                                alignItems: 'center',
-                                justifyContent: 'center',
-                                padding: 0
-                              }}
+                              className="btn btn-sm btn-danger"
                               title="Remove item"
                             >
-                              <i className="fas fa-trash-alt" style={{ fontSize: '0.8rem' }}></i>
+                              <i className="fas fa-trash"></i>
                             </button>
                           </td>
                         </tr>
@@ -241,20 +268,18 @@ export default function CartPage() {
               )}
             </div>
 
-            {/* Right Column: Order Summary Card */}
+            {/* Right Column: Order Summary Card (1:1 from legacy-php-new/cart_view.php) */}
             <div className="col-lg-4">
-              <div className="order-summary-card cart-summary-card">
-                <h4 className="fw-bold mb-3" style={{ fontSize: '1.25rem', color: 'var(--text)' }}>
-                  Order Summary
-                </h4>
+              <div className="order-summary-card">
+                <div className="admin-card-title mb-3">{t('order_summary')}</div>
 
-                <div className="d-flex justify-content-between py-2 border-bottom small">
-                  <span className="text-muted">Subtotal</span>
-                  <span className="fw-bold">{subtotal.toLocaleString()} RWF</span>
+                <div className="order-row">
+                  <span className="text-muted-custom">{t('subtotal')}</span>
+                  <span>{subtotal.toLocaleString()} RWF</span>
                 </div>
 
                 {discount > 0 && (
-                  <div className="d-flex justify-content-between py-2 border-bottom small text-success">
+                  <div className="order-row text-success">
                     <span className="d-flex align-items-center gap-1">
                       <span>Discount ({appliedCoupon?.code})</span>
                       <button
@@ -270,29 +295,40 @@ export default function CartPage() {
                   </div>
                 )}
 
-                <div className="d-flex justify-content-between py-2 border-bottom small">
-                  <span className="text-muted">Delivery Fee</span>
-                  <span className="text-muted">Calculated at checkout</span>
+                <div className="order-row">
+                  <span className="text-muted-custom">{t('shipping')}</span>
+                  <span className="gold" style={{ fontSize: '0.82rem' }}>Due to selected location</span>
                 </div>
 
-                <div className="d-flex justify-content-between py-3 my-1">
-                  <span className="fw-bold fs-5">Total</span>
-                  <span className="fw-bold fs-5" style={{ color: '#3b82f6' }}>
-                    {total.toLocaleString()} RWF
-                  </span>
+                <div className="order-row total">
+                  <span>{t('total')}</span>
+                  <span>{total.toLocaleString()} RWF</span>
                 </div>
 
-                <Link
-                  href="/checkout"
-                  className="btn btn-hero w-100 text-center text-decoration-none d-block py-3 fw-bold"
-                  style={{ borderRadius: '50px' }}
-                >
-                  Proceed to Checkout <i className="fas fa-arrow-right ms-2"></i>
-                </Link>
-
-                <div className="mt-3 text-center text-muted" style={{ fontSize: '0.78rem' }}>
-                  <i className="fas fa-shield-alt text-success me-1"></i> Safe & Encrypted Checkout
-                </div>
+                {storeOrderStatus === 'disable' ? (
+                  <button
+                    type="button"
+                    disabled
+                    className="btn btn-secondary w-100 mt-4 text-center border-0 py-2"
+                    style={{ fontWeight: 600, fontSize: '0.85rem', cursor: 'not-allowed', borderRadius: '50px' }}
+                  >
+                    {t('checkout_disabled')}
+                  </button>
+                ) : (
+                  <Link
+                    href="/checkout"
+                    className="btn-hero w-100 mt-4 text-center text-decoration-none d-inline-flex align-items-center justify-content-center"
+                    style={{
+                      padding: '0.62rem 1.25rem',
+                      minHeight: '40px',
+                      fontSize: '0.8rem',
+                      borderRadius: '50px',
+                      letterSpacing: '0.5px',
+                    }}
+                  >
+                    {t('proceed_checkout')}
+                  </Link>
+                )}
               </div>
             </div>
           </div>
@@ -300,14 +336,18 @@ export default function CartPage() {
 
         {/* Recommended Products */}
         {cart.length > 0 && relatedProducts.length > 0 && (
-          <div className="mt-5 pt-4 border-top">
-            <h3 className="section-title mb-4" style={{ fontSize: '1.4rem' }}>
-              Discover More
+          <div className="mt-5">
+            <h3 className="section-title mb-4" style={{ fontSize: '1.5rem' }}>
+              {t('related_products')}
             </h3>
-            <div className="row g-3">
+            <div className="row g-4">
               {relatedProducts.map(rp => (
-                <div key={rp.id} className="col-6 col-sm-4 col-md-3">
-                  <ProductCard product={rp} />
+                <div key={rp.id} className="col-md-3 col-6">
+                  <ProductCard
+                    product={rp}
+                    storeOrderStatus={storeOrderStatus === 'disable' ? 'disable' : 'enable'}
+                    storeOrderMessage={storeOrderMessage}
+                  />
                 </div>
               ))}
             </div>

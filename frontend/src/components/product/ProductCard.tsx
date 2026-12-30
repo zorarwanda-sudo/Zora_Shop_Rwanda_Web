@@ -31,6 +31,7 @@ export function ProductCard({
   const { isWishlisted, toggleWishlist } = useWishlist();
   const { t } = useLanguage();
   const [imageLoaded, setImageLoaded] = React.useState(false);
+  const [nowMs, setNowMs] = React.useState(() => Date.now());
 
   const isFav = isWishlisted(product.id);
   const isOutOfStock = product.stock <= 0;
@@ -40,8 +41,16 @@ export function ProductCard({
   const isDiscountActive = Boolean(
     product.discount_price
     && product.discount_price > 0
-    && (!product.discount_expiry || product.discount_expiry.startsWith('0000-00-00') || Number.isNaN(discountExpiry) || discountExpiry > Date.now())
+    && (!product.discount_expiry || product.discount_expiry.startsWith('0000-00-00') || Number.isNaN(discountExpiry) || discountExpiry > nowMs)
   );
+
+  React.useEffect(() => {
+    if (!product.discount_expiry || product.discount_expiry.startsWith('0000-00-00') || Number.isNaN(discountExpiry)) return;
+    const remaining = discountExpiry - Date.now();
+    if (remaining <= 0) return;
+    const timer = window.setTimeout(() => setNowMs(Date.now()), Math.min(remaining + 250, 2147483000));
+    return () => window.clearTimeout(timer);
+  }, [product.discount_expiry, discountExpiry]);
 
   const btnText = isOrderingDisabled
     ? storeOrderMessage
@@ -80,15 +89,10 @@ export function ProductCard({
             </div>
           )}
 
-          {/* Badges */}
+          {/* Out of Stock Badge */}
           {isOutOfStock && (
             <div className="product-badge sale bg-danger text-white position-absolute" style={{ top: '10px', left: '10px', zIndex: 2 }}>
               {t('out_of_stock')}
-            </div>
-          )}
-          {product.is_new && (
-            <div className="product-badge bg-success text-white position-absolute" style={{ top: '10px', left: 'auto', right: '12px', zIndex: 2 }}>
-              NEW
             </div>
           )}
 
@@ -122,15 +126,15 @@ export function ProductCard({
             {showDiscount && isDiscountActive ? (
               <div className="product-price product-card-discount">
                 <span className="text-danger fw-bold" style={{ fontSize: '0.92rem' }}>
-                  {product.discount_price.toLocaleString()} RWF
+                  {product.discount_price!.toLocaleString()} RFW
                 </span>
-                <del className="text-muted ms-1" style={{ fontSize: '0.7rem' }}>
-                  {product.price.toLocaleString()} RWF
+                <del className="product-price-old">
+                  {product.price.toLocaleString()} RFW
                 </del>
               </div>
             ) : (
               <div className="product-price">
-                {product.price.toLocaleString()} RWF
+                {product.price.toLocaleString()} RFW
               </div>
             )}
           </div>

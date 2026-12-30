@@ -6,6 +6,8 @@ import {
   pgUpdateProductColor,
   pgDeleteProductColor,
   pgSetPrimaryProductImage,
+  pgSyncProductVariations,
+  pgSyncOutOfStockProductStatuses,
   pgSearchSuggestions,
   pgCheckDuplicateProduct,
   pgLogActivity,
@@ -13,6 +15,43 @@ import {
 } from '../db/postgres-db';
 import { getSessionUser } from '../utils/sessions';
 import { query, isDatabaseConfigured } from '../db/postgres';
+import { sendOffersBroadcastToCustomers, type ProductOfferEmailItem } from '../utils/mailer';
+
+function toActiveOfferItem(product: any): ProductOfferEmailItem | null {
+  if (!product) return null;
+  if (product.status && product.status !== 'active') return null;
+  const price = Number(product.price || 0);
+  const discountPrice = Number(product.discount_price || 0);
+  if (!(price > 0 && discountPrice > 0 && discountPrice < price)) return null;
+  if (product.discount_expiry) {
+    const exp = new Date(product.discount_expiry);
+    if (!Number.isNaN(exp.getTime()) && exp.getTime() <= Date.now()) return null;
+  }
+  return {
+    id: Number(product.id),
+    name: String(product.name || ''),
+    category_name: product.cat_name || product.category_name || null,
+    short_description: product.short_description || null,
+    description: product.description || null,
+    price,
+    discount_price: discountPrice,
+    discount_expiry: product.discount_expiry || null,
+    image: product.image || null,
+    stock: product.stock !== undefined && product.stock !== null ? Number(product.stock) : null,
+    brand: product.brand || null,
+    sku: product.sku || null,
+  };
+}
+
+function didOfferChange(previous: any | null | undefined, next: ProductOfferEmailItem | null): boolean {
+  if (!next) return false;
+  if (!previous) return true;
+  const prevOffer = toActiveOfferItem(previous);
+  if (!prevOffer) return true;
+  const prevExp = prevOffer.discount_expiry ? new Date(prevOffer.discount_expiry).getTime() : 0;
+  const nextExp = next.discount_expiry ? new Date(next.discount_expiry).getTime() : 0;
+  return prevOffer.discount_price !== next.discount_price || prevExp !== nextExp;
+}
 
 const router = Router();
 
@@ -34,6 +73,113 @@ router.get('/suggestions', async (req: Request, res: Response) => {
     const result = await getProducts({ search: q, limit: 8, status: includeDrafts ? 'all' : 'active' });
     return res.json({ status: 'success', suggestions: result.products });
   } catch (err: any) {
+    return res.status(500).json({ status: 'error', message: err.message });
+  }
+});
+
+// GET /api/products/deals
+router.get('/deals', async (req: Request, res: Response) => {
+  try {
+    if (!isDatabaseConfigured()) {
+      return res.json({ status: 'success', products: [] });
+    }
+    const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 24));
+    const result = await query(
+      `SELECT p.*, c.name AS cat_name
+       FROM products p
+       LEFT JOIN categories c ON p.category_id = c.id
+       WHERE p.status = 'active'
+         AND p.discount_price IS NOT NULL AND p.discount_price > 0
+         AND (p.discount_expiry IS NULL OR p.discount_expiry > CURRENT_TIMESTAMP)
+         AND (COALESCE(p.stock, 0) > 0
+              OR EXISTS (SELECT 1 FROM product_images pi WHERE pi.product_id = p.id AND COALESCE(pi.stock, 0) > 0))
+       ORDER BY p.created_at DESC, p.id DESC
+       LIMIT $1`,
+      [limit]
+    );
+    return res.json({ status: 'success', products: result.rows });
+  } catch (err: any) {
+    return res.status(500).json({ status: 'error', message: err.message });
+  }
+});
+
+// POST /api/products/deals/notify (admin/store_manager: email all active offers combined into ONE message)
+router.post('/deals/notify', async (req: Request, res: Response) => {
+  try {
+    const user = await getSessionUser(req);
+    if (!user || !['admin', 'store_manager'].includes(user.role)) {
+      return res.status(user ? 403 : 401).json({
+        status: 'error',
+        message: 'You are not allowed to send offer emails.',
+      });
+    }
+
+    if (!isDatabaseConfigured()) {
+      return res.status(503).json({ status: 'error', message: 'Database is not configured.' });
+    }
+
+    const requestedIds = Array.isArray(req.body?.productIds)
+      ? req.body.productIds.map(Number).filter((n: number) => Number.isSafeInteger(n) && n > 0)
+      : [];
+
+    const sqlParams: any[] = [];
+    let filterSql = '';
+    if (requestedIds.length > 0) {
+      sqlParams.push(requestedIds);
+      filterSql = `AND p.id = ANY($1::int[])`;
+    }
+
+    const result = await query(
+      `SELECT p.*, c.name AS cat_name
+       FROM products p
+       LEFT JOIN categories c ON p.category_id = c.id
+       WHERE p.status = 'active'
+         AND p.discount_price IS NOT NULL
+         AND p.discount_price > 0
+         AND p.discount_price < p.price
+         AND (p.discount_expiry IS NULL OR p.discount_expiry > CURRENT_TIMESTAMP)
+         AND (COALESCE(p.stock, 0) > 0
+              OR EXISTS (SELECT 1 FROM product_images pi WHERE pi.product_id = p.id AND COALESCE(pi.stock, 0) > 0))
+         ${filterSql}
+       ORDER BY p.created_at DESC, p.id DESC`,
+      sqlParams
+    );
+
+    const offers = result.rows
+      .map(toActiveOfferItem)
+      .filter((item): item is ProductOfferEmailItem => item !== null);
+
+    if (offers.length === 0) {
+      return res.status(400).json({
+        status: 'error',
+        message: 'There are no active discounted products to email right now.',
+      });
+    }
+
+    const onlyEmail = typeof req.body?.email === 'string' && req.body.email.trim()
+      ? req.body.email.trim()
+      : undefined;
+
+    const summary = await sendOffersBroadcastToCustomers(offers, { onlyEmail });
+
+    await pgLogActivity({
+      actor_id: user.id,
+      actor_name: `${user.first_name} ${user.last_name}`.trim(),
+      actor_role: user.role,
+      action_type: 'send_offers_email',
+      entity_type: 'product',
+      entity_ref: `${offers.length} offers`,
+      description: `Sent combined discount email (${offers.length} offer${offers.length === 1 ? '' : 's'}) to ${summary.sentCount}/${summary.totalRecipients} recipient${summary.totalRecipients === 1 ? '' : 's'}`,
+      ip_address: req.ip,
+    });
+
+    return res.json({
+      status: 'success',
+      ...summary,
+      message: `Sent ${offers.length} active offer${offers.length === 1 ? '' : 's'} in one email to ${summary.sentCount} of ${summary.totalRecipients} recipient${summary.totalRecipients === 1 ? '' : 's'}.`,
+    });
+  } catch (err: any) {
+    console.error('Offers broadcast failed:', err);
     return res.status(500).json({ status: 'error', message: err.message });
   }
 });
@@ -85,12 +231,31 @@ router.get('/', async (req: Request, res: Response) => {
     const offset = req.query.offset ? Number(req.query.offset) : undefined;
     const sort = (req.query.sort as string) || undefined;
     const availableOnly = req.query.availableOnly === 'true';
+    const rawAddedBy = req.query.addedBy ?? req.query.added_by;
+    const parsedAddedBy = rawAddedBy ? Number(rawAddedBy) : undefined;
+    let addedBy = parsedAddedBy && Number.isSafeInteger(parsedAddedBy) && parsedAddedBy > 0 ? parsedAddedBy : undefined;
+
+    if (requestedStatus && requestedStatus !== 'active') {
+      const sessionUser = await getSessionUser(req);
+      if (sessionUser?.role === 'data_entry') {
+        addedBy = sessionUser.id;
+      }
+    }
 
     const status = requestedStatus === 'all' || requestedStatus === 'draft' ? requestedStatus : 'active';
-    const result = await getProducts({ categoryId, categoryIds, search, isFeatured, isNew, limit, offset, sort, status, availableOnly });
+    if (isDatabaseConfigured() && status !== 'active') {
+      await pgSyncOutOfStockProductStatuses().catch(() => {});
+    }
+    const result = await getProducts({ categoryId, categoryIds, search, isFeatured, isNew, limit, offset, sort, status, availableOnly, addedBy });
 
-    res.setHeader('Cache-Control', 'public, s-maxage=30, stale-while-revalidate=120');
-    return res.json({ status: 'success', ...result });
+    const sessionUser = await getSessionUser(req);
+    const isStaff = !!sessionUser && ['admin', 'store_manager', 'data_entry'].includes(sessionUser.role);
+    const safeProducts = isStaff
+      ? result.products
+      : result.products.map(({ cost_price: _cp, ...rest }) => rest);
+
+    res.setHeader('Cache-Control', isStaff ? 'private, no-store' : 'public, s-maxage=30, stale-while-revalidate=120');
+    return res.json({ status: 'success', ...result, products: safeProducts });
   } catch (err: any) {
     return res.status(500).json({ status: 'error', message: err.message });
   }
@@ -128,6 +293,12 @@ router.post('/', async (req: Request, res: Response) => {
         description: `Created product "${product.name}"`,
         ip_address: req.ip,
       });
+    }
+    const newOffer = toActiveOfferItem(product);
+    if (newOffer && body.notify_customers !== false) {
+      void sendOffersBroadcastToCustomers([newOffer]).catch(mailErr =>
+        console.error('New product offer email failed:', mailErr)
+      );
     }
     return res.json({ status: 'success', product });
   } catch (err: any) {
@@ -290,14 +461,16 @@ router.delete('/:id/colors', async (req: Request, res: Response) => {
 router.get('/:id', async (req: Request, res: Response) => {
   try {
     const product = await getProductById(Number(req.params.id));
-    if (!product || product.status === 'draft') {
-      const user = await getSessionUser(req);
-      if (product?.status === 'draft' && user && ['admin', 'store_manager'].includes(user.role)) {
-        return res.json({ status: 'success', product });
-      }
+    const user = await getSessionUser(req);
+    const isStaff = !!user && ['admin', 'store_manager', 'data_entry'].includes(user.role);
+    if (!product || (product.status === 'draft' && !isStaff)) {
       return res.status(404).json({ status: 'error', message: 'Product not found.' });
     }
-    return res.json({ status: 'success', product });
+    if (isStaff) {
+      return res.json({ status: 'success', product });
+    }
+    const { cost_price: _cp, ...publicProduct } = product;
+    return res.json({ status: 'success', product: publicProduct });
   } catch (err: any) {
     return res.status(500).json({ status: 'error', message: err.message });
   }
@@ -315,11 +488,58 @@ router.put('/:id', async (req: Request, res: Response) => {
     }
 
     const body = req.body;
+    const productId = Number(req.params.id);
     if (body.status !== undefined && !['active', 'draft'].includes(body.status)) {
       return res.status(400).json({ status: 'error', message: 'Invalid product status.' });
     }
 
-    const updated = await saveProduct({ ...body, id: Number(req.params.id) });
+    if (isDatabaseConfigured() && Array.isArray(body.variation_groups)) {
+      await pgSyncProductVariations(
+        productId,
+        body.variation_groups,
+        Array.isArray(body.deleted_variant_ids) ? body.deleted_variant_ids : []
+      );
+    }
+
+    const existing = await getProductById(productId);
+    const updated = await saveProduct({ ...body, id: productId });
+    if (isDatabaseConfigured()) {
+      await pgSyncOutOfStockProductStatuses().catch(() => {});
+    }
+    const nextOffer = toActiveOfferItem(updated);
+    if (nextOffer && body.notify_customers !== false && didOfferChange(existing, nextOffer)) {
+      void sendOffersBroadcastToCustomers([nextOffer]).catch(mailErr =>
+        console.error('Updated product offer email failed:', mailErr)
+      );
+    }
+    return res.json({ status: 'success', product: updated });
+  } catch (err: any) {
+    return res.status(500).json({ status: 'error', message: err.message });
+  }
+});
+
+// PATCH /api/products/:id (alias for partial updates)
+router.patch('/:id', async (req: Request, res: Response) => {
+  try {
+    const user = await getSessionUser(req);
+    if (!user || !['admin', 'store_manager'].includes(user.role)) {
+      return res.status(user ? 403 : 401).json({ status: 'error', message: 'You are not allowed to update products.' });
+    }
+    const productId = Number(req.params.id);
+    if (!Number.isSafeInteger(productId) || productId <= 0) {
+      return res.status(400).json({ status: 'error', message: 'Invalid product ID.' });
+    }
+    const existing = await getProductById(productId);
+    if (!existing) {
+      return res.status(404).json({ status: 'error', message: 'Product not found.' });
+    }
+    const updated = await saveProduct({ ...existing, ...req.body, id: productId });
+    const nextOffer = toActiveOfferItem(updated);
+    if (nextOffer && req.body?.notify_customers !== false && didOfferChange(existing, nextOffer)) {
+      void sendOffersBroadcastToCustomers([nextOffer]).catch(mailErr =>
+        console.error('Patched product offer email failed:', mailErr)
+      );
+    }
     return res.json({ status: 'success', product: updated });
   } catch (err: any) {
     return res.status(500).json({ status: 'error', message: err.message });

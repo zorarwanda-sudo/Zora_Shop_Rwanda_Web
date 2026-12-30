@@ -39,6 +39,7 @@ import {
   pgAssignOrderRider,
   pgSoftDeleteOrder,
   pgRemoveOrderFromUserHistory,
+  pgClearUserOrderHistory,
   pgRestoreOrder,
   pgPermanentDeleteOrder,
   pgEmptyTrash,
@@ -144,6 +145,7 @@ export async function getProducts(options?: {
   sort?: string;
   status?: 'active' | 'draft' | 'all';
   availableOnly?: boolean;
+  addedBy?: number;
 }): Promise<{ products: Product[]; total: number }> {
   const cacheKey = `products:${JSON.stringify(options || {})}`;
   return withCache(cacheKey, 60, async () => {
@@ -179,13 +181,17 @@ export async function getProducts(options?: {
     }
 
     if (options?.search) {
-      const s = options.search.toLowerCase().trim();
-      list = list.filter(
-        p =>
-          p.name.toLowerCase().includes(s) ||
-          p.description.toLowerCase().includes(s) ||
-          p.tags?.some(t => t.toLowerCase().includes(s))
-      );
+      const tokens = options.search.toLowerCase().trim().split(/\s+/).filter(Boolean);
+      list = list.filter(p => {
+        const haystack = [
+          p.name,
+          p.description,
+          p.brand,
+          p.sku,
+          ...(p.tags || []),
+        ].filter(Boolean).join(' ').toLowerCase();
+        return tokens.every(tk => haystack.includes(tk));
+      });
     }
 
     if (options?.isFeatured !== undefined) {
@@ -273,11 +279,13 @@ export async function saveProduct(product: Partial<Product> & { name: string; pr
     name: product.name,
     description: product.description ?? '',
     price: product.price,
+    cost_price: product.cost_price ?? null,
     discount_price: product.discount_price ?? null,
     discount_expiry: product.discount_expiry ?? null,
     image: product.image ?? 'default_product.jpg',
     gallery_images: product.gallery_images ?? [product.image ?? 'default_product.jpg'],
     stock: product.stock ?? 0,
+    base_stock: product.base_stock ?? null,
     rating: product.rating ?? 5.0,
     review_count: 0,
     is_featured: !!product.is_featured,
@@ -515,10 +523,15 @@ export async function createOrder(data: Omit<Order, 'id' | 'order_number' | 'cre
   return newOrder;
 }
 
-export async function updateOrderStatus(orderId: number, status: OrderStatus, notes?: string): Promise<Order | null> {
+export async function updateOrderStatus(
+  orderId: number,
+  status: OrderStatus,
+  notes?: string,
+  reasonMeta?: { reason: string; actor?: { id?: number | null; name: string; role: string } }
+): Promise<Order | null> {
   if (isDatabaseConfigured()) {
     try {
-      return await pgUpdateOrderStatus(orderId, status, notes);
+      return await pgUpdateOrderStatus(orderId, status, notes, reasonMeta);
     } catch (err) {
       throw err;
     }
@@ -531,6 +544,13 @@ export async function updateOrderStatus(orderId: number, status: OrderStatus, no
   db.orders[idx].status = status;
   if (notes !== undefined) {
     db.orders[idx].order_notes = notes;
+  }
+  if (reasonMeta) {
+    db.orders[idx].cancel_reason = reasonMeta.reason;
+    db.orders[idx].cancelled_at = new Date().toISOString();
+    db.orders[idx].cancelled_by = reasonMeta.actor?.id ?? null;
+    db.orders[idx].cancelled_by_name = reasonMeta.actor?.name ?? null;
+    db.orders[idx].cancelled_by_role = reasonMeta.actor?.role ?? null;
   }
   saveDb(db);
   return db.orders[idx];
@@ -604,13 +624,34 @@ export async function removeOrderFromUserHistory(orderId: number, userId: number
   const order = db.orders.find(item =>
     item.id === Number(orderId) &&
     item.user_id === Number(userId) &&
-    ['Delivered', 'Cancelled'].includes(item.status)
+    ['Delivered', 'Cancelled', 'Declined', 'Failed'].includes(item.status)
   );
   if (!order) return false;
 
   order.user_id = null;
   saveDb(db);
   return true;
+}
+
+export async function clearUserOrderHistory(userId: number): Promise<number> {
+  if (isDatabaseConfigured()) {
+    return await pgClearUserOrderHistory(userId);
+  }
+
+  const db = ensureDb();
+  let count = 0;
+  for (const order of db.orders) {
+    if (
+      order.user_id === Number(userId) &&
+      !order.deleted_at &&
+      ['Delivered', 'Cancelled', 'Declined', 'Failed'].includes(order.status)
+    ) {
+      order.user_id = null;
+      count++;
+    }
+  }
+  if (count > 0) saveDb(db);
+  return count;
 }
 
 export async function restoreOrder(orderId: number): Promise<boolean> {
@@ -764,7 +805,19 @@ export async function validateCoupon(
   code: string,
   subtotal: number,
   productSubtotals: Record<number, number> = {}
-): Promise<{ valid: boolean; discount: number; message: string }> {
+): Promise<{
+  valid: boolean;
+  discount: number;
+  message: string;
+  coupon?: {
+    id: number;
+    code: string;
+    discount_type: 'percentage' | 'fixed';
+    discount_value: number;
+    product_id: number | null;
+    expiry_date: string | null;
+  };
+}> {
   if (isDatabaseConfigured()) {
     try {
       return await pgValidateCoupon(code, subtotal, productSubtotals);
@@ -802,7 +855,21 @@ export async function validateCoupon(
     discount = Math.min(eligibleSubtotal, coupon.discount_value);
   }
 
-  return { valid: true, discount, message: 'Coupon applied successfully!' };
+  return {
+    valid: true,
+    discount,
+    message: coupon.discount_type === 'percentage'
+      ? `Coupon applied! ${coupon.discount_value}% off (-${discount.toLocaleString()} RWF)`
+      : `Coupon applied! -${discount.toLocaleString()} RWF off`,
+    coupon: {
+      id: coupon.id,
+      code: coupon.code,
+      discount_type: coupon.discount_type,
+      discount_value: coupon.discount_value,
+      product_id: coupon.product_id ?? null,
+      expiry_date: coupon.expiry_date ?? null,
+    },
+  };
 }
 
 export async function saveCoupon(coupon: Partial<Coupon> & { code: string; discount_value: number }): Promise<Coupon> {

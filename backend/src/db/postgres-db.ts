@@ -55,14 +55,24 @@ export async function pgGetProducts(options?: {
   sort?: string;
   status?: 'active' | 'draft' | 'all';
   availableOnly?: boolean;
+  addedBy?: number;
 }): Promise<{ products: Product[]; total: number }> {
   const conditions: string[] = [];
   const params: any[] = [];
   let paramIdx = 1;
 
   if (options?.categoryId) {
-    conditions.push(`p.category_id = $${paramIdx++}`);
+    conditions.push(`(
+      p.category_id = $${paramIdx}
+      OR EXISTS (SELECT 1 FROM categories cat_sub WHERE cat_sub.id = p.category_id AND cat_sub.parent_id = $${paramIdx})
+      OR EXISTS (
+        SELECT 1 FROM product_categories pc_f
+        JOIN categories pc_c ON pc_f.category_id = pc_c.id
+        WHERE pc_f.product_id = p.id AND (pc_c.id = $${paramIdx} OR pc_c.parent_id = $${paramIdx})
+      )
+    )`);
     params.push(options.categoryId);
+    paramIdx++;
   }
 
   if (options?.categoryIds?.length) {
@@ -72,9 +82,36 @@ export async function pgGetProducts(options?: {
   }
 
   if (options?.search) {
-    conditions.push(`(p.name ILIKE $${paramIdx} OR p.description ILIKE $${paramIdx})`);
-    params.push(`%${options.search}%`);
-    paramIdx++;
+    const cleanSearch = options.search.trim();
+    const tokens = cleanSearch.split(/\s+/).filter(Boolean).slice(0, 8);
+    for (const token of tokens) {
+      conditions.push(`(
+        p.name ILIKE $${paramIdx}
+        OR COALESCE(p.description, '') ILIKE $${paramIdx}
+        OR COALESCE(p.brand, '') ILIKE $${paramIdx}
+        OR COALESCE(p.sku, '') ILIKE $${paramIdx}
+        OR COALESCE(p.tags, '') ILIKE $${paramIdx}
+        OR EXISTS (
+          SELECT 1 FROM categories c_m
+          LEFT JOIN categories pc_m ON c_m.parent_id = pc_m.id
+          WHERE c_m.id = p.category_id AND (
+            c_m.name ILIKE $${paramIdx}
+            OR COALESCE(c_m.name_en, '') ILIKE $${paramIdx}
+            OR COALESCE(c_m.name_rw, '') ILIKE $${paramIdx}
+            OR COALESCE(pc_m.name, '') ILIKE $${paramIdx}
+            OR COALESCE(pc_m.name_en, '') ILIKE $${paramIdx}
+            OR COALESCE(pc_m.name_rw, '') ILIKE $${paramIdx}
+          )
+        )
+      )`);
+      params.push(`%${token}%`);
+      paramIdx++;
+    }
+  }
+
+  if (options?.addedBy && Number.isSafeInteger(options.addedBy) && options.addedBy > 0) {
+    conditions.push(`p.created_by = $${paramIdx++}`);
+    params.push(options.addedBy);
   }
 
   if (options?.isFeatured !== undefined) {
@@ -111,6 +148,8 @@ export async function pgGetProducts(options?: {
     orderBy = 'p.created_at DESC, p.id DESC';
   } else if (options?.sort === 'id_asc') {
     orderBy = 'p.id ASC';
+  } else if (options?.sort === 'admin_default') {
+    orderBy = `CASE WHEN p.status = 'active' THEN 0 ELSE 1 END, p.id DESC`;
   }
 
   const countSql = `SELECT COUNT(*) as count FROM products p ${whereClause}`;
@@ -134,12 +173,19 @@ export async function pgGetProducts(options?: {
       c.name AS cat_name,
       c.name_en AS cat_name_en,
       c.name_rw AS cat_name_rw,
+      parent_c.name AS parent_cat_name,
+      parent_c.name_en AS parent_cat_name_en,
+      parent_c.name_rw AS parent_cat_name_rw,
+      TRIM(CONCAT(COALESCE(creator.first_name, ''), ' ', COALESCE(creator.last_name, ''))) AS creator_name,
+      (SELECT COALESCE(SUM(COALESCE(pi.stock, 0)), 0)::int FROM product_images pi WHERE pi.product_id = p.id AND COALESCE(pi.is_gallery, FALSE) = FALSE) AS var_stock,
+      (SELECT COALESCE(SUM(oi.quantity), 0)::int FROM order_items oi JOIN orders o ON oi.order_id = o.id WHERE oi.product_id = p.id AND LOWER(o.status) = 'delivered') AS delivered_qty,
       p.name,
       COALESCE(p.brand, '') AS brand,
       COALESCE(p.sku, '') AS sku,
       COALESCE(p.short_description, '') AS short_description,
       p.description,
       p.price::float,
+      p.cost_price::float,
       p.discount_price::float,
       p.discount_expiry,
       p.image,
@@ -157,6 +203,8 @@ export async function pgGetProducts(options?: {
       (SELECT COUNT(*) FROM product_reviews pr WHERE pr.product_id = p.id)::int AS review_count
     FROM products p
     LEFT JOIN categories c ON p.category_id = c.id
+    LEFT JOIN categories parent_c ON c.parent_id = parent_c.id
+    LEFT JOIN users creator ON p.created_by = creator.id
     ${whereClause}
     ORDER BY ${orderBy}
     ${pagination}
@@ -168,24 +216,33 @@ export async function pgGetProducts(options?: {
     id: row.id,
     category_id: row.category_id,
     cat_name: row.cat_name || 'Uncategorized',
+    cat_name_en: row.cat_name_en || row.cat_name || null,
+    cat_name_rw: row.cat_name_rw || row.cat_name || null,
+    parent_cat_name: row.parent_cat_name || null,
+    parent_cat_name_en: row.parent_cat_name_en || row.parent_cat_name || null,
+    parent_cat_name_rw: row.parent_cat_name_rw || row.parent_cat_name || null,
     name: row.name,
     brand: row.brand || '',
     sku: row.sku || '',
     short_description: row.short_description || '',
     description: row.description || '',
     price: row.price,
+    cost_price: row.cost_price ?? null,
     discount_price: row.discount_price,
     discount_expiry: row.discount_expiry ? new Date(row.discount_expiry).toISOString() : null,
     image: row.image || 'default_product.jpg',
     gallery_images: [row.image || 'default_product.jpg'],
     stock: row.stock || 0,
     base_stock: row.base_stock ?? null,
+    var_stock: Number(row.var_stock || 0),
+    delivered_qty: Number(row.delivered_qty || 0),
     rating: row.rating || 5.0,
     review_count: row.review_count || 0,
     is_featured: !!row.is_featured,
     is_new: !!row.is_new,
     status: row.status === 'draft' ? 'draft' : 'active',
     created_by: row.created_by ?? null,
+    creator_name: row.creator_name || null,
     tags: parseTags(row.tags),
     sizes: parseJsonField<string[]>(row.sizes, []),
     colors: parseJsonField<any[]>(row.colors, []),
@@ -207,6 +264,7 @@ export async function pgGetProductById(id: number): Promise<Product | null> {
       COALESCE(p.short_description, '') AS short_description,
       p.description,
       p.price::float,
+      p.cost_price::float,
       p.discount_price::float,
       p.discount_expiry,
       p.image,
@@ -264,18 +322,22 @@ export async function pgGetProductById(id: number): Promise<Product | null> {
     short_description: row.short_description || '',
     description: row.description || '',
     price: row.price,
+    cost_price: row.cost_price ?? null,
     discount_price: row.discount_price,
     discount_expiry: row.discount_expiry ? new Date(row.discount_expiry).toISOString() : null,
     image: row.image || 'default_product.jpg',
     gallery_images: gallery,
     stock: row.stock || 0,
     base_stock: row.base_stock ?? null,
+    var_stock: Number(row.var_stock || 0),
+    delivered_qty: Number(row.delivered_qty || 0),
     rating: row.rating || 5.0,
     review_count: row.review_count || 0,
     is_featured: !!row.is_featured,
     is_new: !!row.is_new,
     status: row.status === 'draft' ? 'draft' : 'active',
     created_by: row.created_by ?? null,
+    creator_name: row.creator_name || null,
     tags: parseTags(row.tags),
     sizes: parseJsonField<string[]>(row.sizes, []),
     colors: imgRes.rows.filter(r => !r.is_gallery && r.color_name !== 'Gallery').length > 0
@@ -308,19 +370,23 @@ export async function pgSaveProduct(product: Partial<Product> & { name: string; 
         short_description = COALESCE($5, short_description),
         description = $6,
         price = $7,
-        discount_price = $8,
-        discount_expiry = $9,
-        image = COALESCE($10, image),
-        stock = $11,
-        is_featured = $12,
-        is_new = $13,
-        tags = $14,
-        sizes = $15,
-        colors = $16,
-        status = COALESCE($17, status)
-      WHERE id = $18
+        cost_price = $8,
+        discount_price = $9,
+        discount_expiry = $10,
+        image = COALESCE($11, image),
+        stock = $12,
+        base_stock = COALESCE($13, base_stock),
+        is_featured = $14,
+        is_new = $15,
+        tags = $16,
+        sizes = $17,
+        colors = $18,
+        status = COALESCE($19, status)
+      WHERE id = $20
       RETURNING *
     `;
+    const effectiveStock = Number(product.stock ?? 0);
+    const effectiveStatus = effectiveStock <= 0 ? 'draft' : (product.status ?? null);
     const res = await query(sql, [
       product.category_id ?? null,
       product.name,
@@ -329,16 +395,18 @@ export async function pgSaveProduct(product: Partial<Product> & { name: string; 
       product.short_description ?? null,
       product.description ?? '',
       product.price,
+      product.cost_price !== undefined ? (product.cost_price === null || (product.cost_price as any) === '' ? null : Number(product.cost_price)) : null,
       product.discount_price ?? null,
       product.discount_expiry ? new Date(product.discount_expiry) : null,
       product.image ?? null,
-      product.stock ?? 0,
+      effectiveStock,
+      product.base_stock !== undefined ? (product.base_stock === null ? null : Number(product.base_stock)) : null,
       !!product.is_featured,
       product.is_new ?? false,
       JSON.stringify(product.tags ?? []),
       JSON.stringify(product.sizes ?? []),
       JSON.stringify(product.colors ?? []),
-      product.status ?? null,
+      effectiveStatus,
       product.id
     ]);
 
@@ -359,11 +427,13 @@ export async function pgSaveProduct(product: Partial<Product> & { name: string; 
 
   const sql = `
     INSERT INTO products (
-      category_id, name, brand, sku, short_description, description, price, discount_price, discount_expiry,
-      image, stock, rating, is_featured, is_new, tags, sizes, colors, status, created_by
-    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)
+      category_id, name, brand, sku, short_description, description, price, cost_price, discount_price, discount_expiry,
+      image, stock, base_stock, rating, is_featured, is_new, tags, sizes, colors, status, created_by
+    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21)
     RETURNING id
   `;
+  const newEffectiveStock = Number(product.stock ?? 0);
+  const newEffectiveStatus = newEffectiveStock <= 0 ? 'draft' : (product.status ?? 'active');
   const res = await query(sql, [
     product.category_id ?? null,
     product.name,
@@ -372,17 +442,19 @@ export async function pgSaveProduct(product: Partial<Product> & { name: string; 
     product.short_description ?? '',
     product.description ?? '',
     product.price,
+    product.cost_price !== undefined && product.cost_price !== null && (product.cost_price as any) !== '' ? Number(product.cost_price) : null,
     product.discount_price ?? null,
     product.discount_expiry ? new Date(product.discount_expiry) : null,
     product.image ?? 'default_product.jpg',
-    product.stock ?? 0,
+    newEffectiveStock,
+    product.base_stock !== undefined && product.base_stock !== null ? Number(product.base_stock) : newEffectiveStock,
     5.0,
     !!product.is_featured,
     product.is_new ?? true,
     JSON.stringify(product.tags ?? []),
     JSON.stringify(product.sizes ?? []),
     JSON.stringify(product.colors ?? []),
-    product.status ?? 'active',
+    newEffectiveStatus,
     product.created_by ?? null
   ]);
 
@@ -417,7 +489,7 @@ export async function pgSaveProduct(product: Partial<Product> & { name: string; 
     }
   }
 
-  // Insert color variants into product_images
+  // Insert color variants into product_images (one row per color + size row with stock & price)
   if (product.colors && Array.isArray(product.colors)) {
     for (const col of product.colors) {
       if (col && col.color_name) {
@@ -425,9 +497,9 @@ export async function pgSaveProduct(product: Partial<Product> & { name: string; 
           const colImg = col.image_path || product.image || 'default_product.jpg';
           const colSizesStr = Array.isArray(col.sizes) ? col.sizes.join(', ') : (col.sizes || '');
           await query(
-            `INSERT INTO product_images (product_id, color_name, image_path, sizes, price, created_at)
-             VALUES ($1, $2, $3, $4, $5, NOW())`,
-            [newId, col.color_name, colImg, colSizesStr, col.price ?? null]
+            `INSERT INTO product_images (product_id, color_name, image_path, sizes, price, stock, is_gallery, created_at)
+             VALUES ($1, $2, $3, $4, $5, $6, FALSE, NOW())`,
+            [newId, col.color_name, colImg, colSizesStr, col.price ?? null, col.stock ?? null]
           );
         } catch (e) {
           console.error('Error inserting color variant:', e);
@@ -520,6 +592,27 @@ export async function pgUpdateProductColor(
   return res.rows[0] || null;
 }
 
+export async function pgSyncOutOfStockProductStatuses(): Promise<number> {
+  const res = await query(`
+    UPDATE products p
+    SET status = 'draft'
+    WHERE p.status = 'active'
+      AND COALESCE(p.stock, 0) <= 0
+      AND NOT EXISTS (
+        SELECT 1 FROM product_images pi
+        WHERE pi.product_id = p.id
+          AND COALESCE(pi.is_gallery, FALSE) = FALSE
+          AND COALESCE(pi.stock, 0) > 0
+      )
+      AND NOT EXISTS (
+        SELECT 1 FROM product_inventory inv
+        WHERE inv.product_id = p.id
+          AND COALESCE(inv.stock, 0) > 0
+      )
+  `);
+  return res.rowCount ?? 0;
+}
+
 export async function pgSetPrimaryProductImage(productId: number, imagePath: string) {
   const res = await query(
     'UPDATE products SET image = $1 WHERE id = $2 RETURNING id, image',
@@ -528,21 +621,155 @@ export async function pgSetPrimaryProductImage(productId: number, imagePath: str
   return res.rows[0] || null;
 }
 
+export interface SyncVariationRow {
+  id?: number;
+  size?: string;
+  stock?: number | string | null;
+  price?: number | string | null;
+}
+
+export interface SyncVariationGroup {
+  color: string;
+  main_image?: string;
+  extra_images?: string[];
+  rows: SyncVariationRow[];
+}
+
+export async function pgSyncProductVariations(
+  productId: number,
+  groups: SyncVariationGroup[],
+  deletedIds: number[] = []
+) {
+  const validDeleted = deletedIds.map(Number).filter(n => Number.isSafeInteger(n) && n > 0);
+  if (validDeleted.length > 0) {
+    await query('DELETE FROM product_images WHERE product_id = $1 AND id = ANY($2::int[])', [productId, validDeleted]);
+  }
+
+  for (const g of groups) {
+    const colorName = String(g.color || '').trim();
+    if (!colorName) continue;
+    const mainImage = String(g.main_image || 'default_product.jpg').trim() || 'default_product.jpg';
+    const rows = Array.isArray(g.rows) && g.rows.length > 0 ? g.rows : [{ size: '', stock: 0, price: null }];
+
+    for (const r of rows) {
+      const sizeStr = String(r.size || '').trim();
+      const stockNum = Math.max(0, Math.floor(Number(r.stock) || 0));
+      const priceNum =
+        r.price !== undefined && r.price !== null && String(r.price).trim() !== ''
+          ? Number(r.price)
+          : null;
+      const rowId = Number(r.id || 0);
+
+      if (Number.isSafeInteger(rowId) && rowId > 0) {
+        await query(
+          `UPDATE product_images
+           SET color_name = $1, sizes = $2, stock = $3, price = $4, image_path = $5, is_gallery = FALSE
+           WHERE id = $6 AND product_id = $7`,
+          [colorName, sizeStr, stockNum, priceNum, mainImage, rowId, productId]
+        );
+      } else {
+        await query(
+          `INSERT INTO product_images (product_id, color_name, image_path, sizes, price, stock, is_gallery, created_at)
+           VALUES ($1, $2, $3, $4, $5, $6, FALSE, NOW())`,
+          [productId, colorName, mainImage, sizeStr, priceNum, stockNum]
+        );
+      }
+    }
+
+    if (Array.isArray(g.extra_images)) {
+      for (const extraImg of g.extra_images) {
+        const cleanExtra = String(extraImg || '').trim();
+        if (!cleanExtra) continue;
+        await query(
+          `INSERT INTO product_images (product_id, color_name, image_path, is_gallery, created_at)
+           VALUES ($1, $2, $3, TRUE, NOW())`,
+          [productId, colorName, cleanExtra]
+        );
+      }
+    }
+  }
+}
+
 export async function pgSearchSuggestions(q: string, includeDrafts = false) {
   const clean = q.trim();
   if (!clean) return [];
+  const tokens = clean.split(/\s+/).filter(Boolean).slice(0, 8);
   const statusFilter = includeDrafts ? '' : "AND p.status = 'active'";
+  const whereClauses: string[] = [];
+  const params: any[] = [];
+  let paramIdx = 1;
+
+  for (const token of tokens) {
+    whereClauses.push(`(
+      p.name ILIKE $${paramIdx}
+      OR COALESCE(p.brand, '') ILIKE $${paramIdx}
+      OR COALESCE(p.sku, '') ILIKE $${paramIdx}
+      OR COALESCE(p.tags, '') ILIKE $${paramIdx}
+      OR COALESCE(p.description, '') ILIKE $${paramIdx}
+      OR EXISTS (
+        SELECT 1 FROM categories c_s
+        LEFT JOIN categories pc_s ON c_s.parent_id = pc_s.id
+        WHERE c_s.id = p.category_id AND (
+          c_s.name ILIKE $${paramIdx}
+          OR COALESCE(c_s.name_en, '') ILIKE $${paramIdx}
+          OR COALESCE(c_s.name_rw, '') ILIKE $${paramIdx}
+          OR COALESCE(pc_s.name, '') ILIKE $${paramIdx}
+          OR COALESCE(pc_s.name_en, '') ILIKE $${paramIdx}
+          OR COALESCE(pc_s.name_rw, '') ILIKE $${paramIdx}
+        )
+      )
+    )`);
+    params.push(`%${token}%`);
+    paramIdx++;
+  }
+
+  const fullPatternIdx = paramIdx++;
+  params.push(`%${clean}%`);
+  const exactIdx = paramIdx++;
+  params.push(clean);
+
   const res = await query(
-    `SELECT p.id, p.name, p.brand, p.sku, p.price::float, p.discount_price::float, p.image, c.name AS cat_name, p.status
+    `SELECT p.id, p.name, p.brand, p.sku, p.tags, p.price::float, p.discount_price::float,
+            p.discount_expiry, p.image, c.name AS cat_name, p.status,
+            CASE
+              WHEN LOWER(p.name) = LOWER($${exactIdx}) THEN 0
+              WHEN p.name ILIKE $${fullPatternIdx} THEN 1
+              WHEN COALESCE(p.tags, '') ILIKE $${fullPatternIdx} THEN 2
+              WHEN COALESCE(p.brand, '') ILIKE $${fullPatternIdx} THEN 3
+              ELSE 4
+            END AS match_rank
      FROM products p
      LEFT JOIN categories c ON p.category_id = c.id
-     WHERE (p.name ILIKE $1 OR COALESCE(p.brand, '') ILIKE $1 OR COALESCE(p.sku, '') ILIKE $1 OR COALESCE(p.tags, '') ILIKE $1)
+     WHERE (${whereClauses.join(' AND ')})
      ${statusFilter}
-     ORDER BY p.is_featured DESC, p.created_at DESC
-     LIMIT 8`,
-    [`%${clean}%`]
+     ORDER BY match_rank ASC, p.is_featured DESC, p.created_at DESC
+     LIMIT 10`,
+    params
   );
-  return res.rows;
+
+  const lowerClean = clean.toLowerCase();
+  return res.rows.map(row => {
+    const parsedTags = parseTags(row.tags);
+    const matchedTag = !String(row.name || '').toLowerCase().includes(lowerClean)
+      ? parsedTags.find(tag =>
+          tag.toLowerCase().includes(lowerClean) ||
+          tokens.every(tk => tag.toLowerCase().includes(tk.toLowerCase()))
+        ) || null
+      : null;
+    return {
+      id: row.id,
+      name: row.name,
+      brand: row.brand,
+      sku: row.sku,
+      price: row.price,
+      discount_price: row.discount_price,
+      discount_expiry: row.discount_expiry ? new Date(row.discount_expiry).toISOString() : null,
+      image: row.image,
+      cat_name: row.cat_name,
+      status: row.status,
+      matched_tag: matchedTag,
+    };
+  });
 }
 
 export async function pgCheckDuplicateProduct(name: string, sku?: string, excludeId?: number) {
@@ -659,6 +886,24 @@ export async function pgDeleteCategory(id: number): Promise<boolean> {
 }
 
 /* ==================== ORDERS ==================== */
+let userHiddenOrdersSetup: Promise<void> | null = null;
+function ensureUserHiddenOrdersTable(): Promise<void> {
+  if (!userHiddenOrdersSetup) {
+    userHiddenOrdersSetup = query(`
+      CREATE TABLE IF NOT EXISTS user_hidden_orders (
+        user_id integer NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        order_id integer NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+        hidden_at timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY (user_id, order_id)
+      )
+    `).then(() => undefined).catch(err => {
+      userHiddenOrdersSetup = null;
+      throw err;
+    });
+  }
+  return userHiddenOrdersSetup;
+}
+
 export async function pgGetOrders(options?: {
   status?: string;
   isTrash?: boolean;
@@ -686,8 +931,11 @@ export async function pgGetOrders(options?: {
   }
 
   if (options?.userId) {
-    conditions.push(`o.user_id = $${paramIdx++}`);
+    await ensureUserHiddenOrdersTable();
+    conditions.push(`o.user_id = $${paramIdx}`);
+    conditions.push(`NOT EXISTS (SELECT 1 FROM user_hidden_orders uho WHERE uho.order_id = o.id AND uho.user_id = $${paramIdx})`);
     params.push(options.userId);
+    paramIdx++;
   }
 
   if (options?.riderId) {
@@ -803,9 +1051,25 @@ export async function pgGetOrderByNumber(orderNumber: string): Promise<Order | n
       o.*,
       o.total_amount::float AS total_amount,
       r.first_name || ' ' || r.last_name AS rider_name,
-      r.phone AS rider_phone
+      r.phone AS rider_phone,
+      lp.name AS province_name,
+      ld.name AS district_name,
+      ls.name AS sector_name,
+      lc.name AS cell_name,
+      lv.name AS village_name,
+      dm.name AS delivery_method_name,
+      pay.status AS latest_payment_status
     FROM orders o
     LEFT JOIN users r ON o.rider_id = r.id
+    LEFT JOIN rwanda_locations lp ON o.shipping_province = lp.id
+    LEFT JOIN rwanda_locations ld ON o.shipping_district = ld.id
+    LEFT JOIN rwanda_locations ls ON o.shipping_sector = ls.id
+    LEFT JOIN rwanda_locations lc ON o.shipping_cell = lc.id
+    LEFT JOIN rwanda_locations lv ON o.shipping_village = lv.id
+    LEFT JOIN delivery_methods dm ON o.delivery_method_id = dm.id
+    LEFT JOIN LATERAL (
+      SELECT status FROM payments WHERE order_id = o.id ORDER BY id DESC LIMIT 1
+    ) pay ON TRUE
     WHERE UPPER(o.order_number) = UPPER($1) 
        OR UPPER(REPLACE(o.order_number, 'ORD-', '')) = UPPER($1)
        OR o.shipping_phone LIKE '%' || $1 || '%'
@@ -831,6 +1095,39 @@ export async function pgGetOrderByNumber(orderNumber: string): Promise<Order | n
     WHERE oi.order_id = $1
   `, [row.id]);
 
+  const items = itemsRes.rows.map(item => ({
+    id: item.id,
+    order_id: item.order_id,
+    product_id: item.product_id,
+    product_name: item.product_name,
+    name: item.product_name,
+    image: item.image,
+    size: item.size,
+    color: item.color,
+    quantity: Number(item.quantity || 0),
+    price: Number(item.price || 0)
+  }));
+
+  const itemsSubtotal = items.reduce((sum, item) => sum + item.price * item.quantity, 0);
+  const totalAmount = Number(row.total_amount || 0);
+  const derivedDeliveryFee = totalAmount > itemsSubtotal ? totalAmount - itemsSubtotal : 0;
+  const derivedDiscount = itemsSubtotal > totalAmount ? itemsSubtotal - totalAmount : 0;
+
+  const fullLocationParts = [
+    row.province_name,
+    row.district_name,
+    row.sector_name,
+    row.cell_name,
+    row.village_name,
+  ].filter(Boolean);
+  const formattedAddress = fullLocationParts.length > 0
+    ? fullLocationParts.join(', ')
+    : (row.shipping_address || '');
+
+  const normalizedPayStatus = row.latest_payment_status
+    ? String(row.latest_payment_status)
+    : 'Pending';
+
   return {
     id: row.id,
     order_number: row.order_number,
@@ -838,18 +1135,21 @@ export async function pgGetOrderByNumber(orderNumber: string): Promise<Order | n
     customer_name: row.shipping_name || 'Customer',
     customer_email: row.guest_email || '',
     customer_phone: row.shipping_phone || '',
-    total_amount: row.total_amount,
-    shipping_address: row.shipping_address || '',
-    shipping_province: String(row.shipping_province || row.shipping_state || 'Kigali'),
-    shipping_district: String(row.shipping_district || row.shipping_city || 'Kigali'),
-    shipping_sector: String(row.shipping_sector || ''),
-    shipping_cell: String(row.shipping_cell || ''),
-    shipping_village: String(row.shipping_village || ''),
+    total_amount: totalAmount,
+    subtotal: itemsSubtotal,
+    discount_amount: derivedDiscount,
+    shipping_address: formattedAddress,
+    shipping_province: String(row.province_name || row.shipping_state || ''),
+    shipping_district: String(row.district_name || row.shipping_city || ''),
+    shipping_sector: String(row.sector_name || ''),
+    shipping_cell: String(row.cell_name || ''),
+    shipping_village: String(row.village_name || ''),
     shipping_gate: row.shipping_gate || '',
-    shipping_method: row.shipping_method || 'Standard Delivery',
-    shipping_fee: 0,
+    shipping_method: row.delivery_method_name || row.shipping_method || 'Standard Delivery',
+    shipping_fee: derivedDeliveryFee,
+    delivery_fee: derivedDeliveryFee,
     payment_method: row.payment_method || 'Cash on Delivery',
-    payment_status: 'Pending',
+    payment_status: normalizedPayStatus as Order['payment_status'],
     status: row.status as OrderStatus,
     rider_id: row.rider_id,
     rider_name: row.rider_name,
@@ -863,18 +1163,7 @@ export async function pgGetOrderByNumber(orderNumber: string): Promise<Order | n
     cancelled_by_role: row.cancelled_by_role || null,
     deleted_at: row.deleted_at ? new Date(row.deleted_at).toISOString() : null,
     created_at: new Date(row.created_at).toISOString(),
-    items: itemsRes.rows.map(item => ({
-      id: item.id,
-      order_id: item.order_id,
-      product_id: item.product_id,
-      product_name: item.product_name,
-      name: item.product_name,
-      image: item.image,
-      size: item.size,
-      color: item.color,
-      quantity: item.quantity,
-      price: item.price
-    }))
+    items
   };
 }
 
@@ -1051,10 +1340,6 @@ export async function pgCreateOrder(data: OrderCreationData): Promise<Order> {
       calculatedItems.push(calculatedItem);
       subtotal += quantity * variationPrice;
 
-      await client.query(
-        'UPDATE products SET stock = GREATEST(0, stock - $1) WHERE id = $2',
-        [quantity, product.id]
-      );
       if (inventory) {
         await client.query(
           'UPDATE product_inventory SET stock = GREATEST(0, stock - $1) WHERE id = $2',
@@ -1067,6 +1352,28 @@ export async function pgCreateOrder(data: OrderCreationData): Promise<Order> {
           [quantity, variation.id]
         );
       }
+      await client.query(
+        `UPDATE products p
+         SET stock = GREATEST(0, stock - $1),
+             status = CASE
+               WHEN GREATEST(0, stock - $1) <= 0
+                 AND NOT EXISTS (
+                   SELECT 1 FROM product_images pi
+                   WHERE pi.product_id = p.id
+                     AND COALESCE(pi.is_gallery, FALSE) = FALSE
+                     AND COALESCE(pi.stock, 0) > 0
+                 )
+                 AND NOT EXISTS (
+                   SELECT 1 FROM product_inventory inv
+                   WHERE inv.product_id = p.id
+                     AND COALESCE(inv.stock, 0) > 0
+                 )
+               THEN 'draft'
+               ELSE p.status
+             END
+         WHERE p.id = $2`,
+        [quantity, product.id]
+      );
     }
 
     let discount = 0;
@@ -1315,22 +1622,55 @@ export async function pgProcessExpiredOrders(): Promise<number> {
   }
 }
 
-export async function pgUpdateOrderStatus(orderId: number, status: OrderStatus, notes?: string): Promise<Order | null> {
+export async function pgUpdateOrderStatus(
+  orderId: number,
+  status: OrderStatus,
+  notes?: string,
+  reasonMeta?: { reason: string; actor?: { id?: number | null; name: string; role: string } }
+): Promise<Order | null> {
   const client = await getClient();
   try {
     await client.query('BEGIN');
-    const res = await client.query(
-      `UPDATE orders
-       SET status = $1, order_notes = COALESCE($2, order_notes)
-       WHERE id = $3
-       RETURNING order_number`,
-      [status, notes ?? null, orderId]
-    );
-    if (!res.rows[0]) {
+    const prevRes = await client.query('SELECT status FROM orders WHERE id = $1 FOR UPDATE', [orderId]);
+    if (!prevRes.rows[0]) {
       await client.query('COMMIT');
       return null;
     }
-    if (status === 'Cancelled') await restockOrderItems(client, orderId);
+    const prevStatus = String(prevRes.rows[0].status || '');
+
+    const res = reasonMeta
+      ? await client.query(
+          `UPDATE orders
+           SET status = $1,
+               order_notes = COALESCE($2, order_notes),
+               cancel_reason = $3,
+               cancelled_at = NOW(),
+               cancelled_by = $4,
+               cancelled_by_name = $5,
+               cancelled_by_role = $6
+           WHERE id = $7
+           RETURNING order_number`,
+          [
+            status,
+            notes ?? null,
+            reasonMeta.reason,
+            reasonMeta.actor?.id ?? null,
+            reasonMeta.actor?.name ?? null,
+            reasonMeta.actor?.role ?? null,
+            orderId,
+          ]
+        )
+      : await client.query(
+          `UPDATE orders
+           SET status = $1, order_notes = COALESCE($2, order_notes)
+           WHERE id = $3
+           RETURNING order_number`,
+          [status, notes ?? null, orderId]
+        );
+
+    if (status === 'Cancelled' && prevStatus !== 'Cancelled') {
+      await restockOrderItems(client, orderId);
+    }
     await client.query('COMMIT');
     return pgGetOrderByNumber(res.rows[0].order_number);
   } catch (error) {
@@ -1371,13 +1711,36 @@ export async function pgSoftDeleteOrder(orderId: number): Promise<boolean> {
 }
 
 export async function pgRemoveOrderFromUserHistory(orderId: number, userId: number): Promise<boolean> {
+  await ensureUserHiddenOrdersTable();
   const res = await query(
-    `UPDATE orders
-     SET user_id = NULL
-     WHERE id = $1 AND user_id = $2 AND status IN ('Delivered', 'Cancelled')`,
+    `INSERT INTO user_hidden_orders (user_id, order_id)
+     SELECT $2, id FROM orders
+     WHERE id = $1
+       AND user_id = $2
+       AND deleted_at IS NULL
+       AND status IN ('Delivered', 'Cancelled', 'Declined', 'Failed')
+     ON CONFLICT (user_id, order_id) DO NOTHING`,
     [orderId, userId]
   );
   return (res.rowCount ?? 0) > 0;
+}
+
+export async function pgClearUserOrderHistory(userId: number): Promise<number> {
+  await ensureUserHiddenOrdersTable();
+  const res = await query(
+    `INSERT INTO user_hidden_orders (user_id, order_id)
+     SELECT $1, id FROM orders
+     WHERE user_id = $1
+       AND deleted_at IS NULL
+       AND status IN ('Delivered', 'Cancelled', 'Declined', 'Failed')
+       AND NOT EXISTS (
+         SELECT 1 FROM user_hidden_orders uho
+         WHERE uho.user_id = $1 AND uho.order_id = orders.id
+       )
+     ON CONFLICT (user_id, order_id) DO NOTHING`,
+    [userId]
+  );
+  return res.rowCount ?? 0;
 }
 
 export async function pgRestoreOrder(orderId: number): Promise<boolean> {
@@ -1428,15 +1791,40 @@ export async function pgGetTrashStats(): Promise<{ total_trashed: number; total_
 }
 
 /* ==================== COUPONS ==================== */
+function normalizeCouponExpiry(value?: string | null): Date | null {
+  if (!value) return null;
+  const trimmed = String(value).trim();
+  if (!trimmed) return null;
+  // Date-only strings (YYYY-MM-DD) should remain valid through the end of that day (Africa/Kigali +02:00)
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+    const d = new Date(`${trimmed}T23:59:59+02:00`);
+    return Number.isNaN(d.getTime()) ? null : d;
+  }
+  // Local datetime without timezone (YYYY-MM-DDTHH:mm) treated as Africa/Kigali +02:00
+  if (/^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(:\d{2})?$/.test(trimmed)) {
+    const iso = trimmed.replace(' ', 'T');
+    const withSec = iso.length === 16 ? `${iso}:00` : iso;
+    const d = new Date(`${withSec}+02:00`);
+    return Number.isNaN(d.getTime()) ? null : d;
+  }
+  const d = new Date(trimmed);
+  return Number.isNaN(d.getTime()) ? null : d;
+}
+
 export async function pgGetCoupons(): Promise<Coupon[]> {
-  const res = await query('SELECT id, code, discount_type, discount_value::float, expiry_date, is_active FROM coupons ORDER BY created_at DESC');
+  const res = await query(
+    `SELECT id, product_id, code, discount_type, discount_value::float, expiry_date, is_active
+     FROM coupons
+     ORDER BY created_at DESC`
+  );
   return res.rows.map(r => ({
     id: r.id,
+    product_id: r.product_id ?? null,
     code: r.code,
-    discount_type: r.discount_type || 'percentage',
-    discount_value: r.discount_value,
+    discount_type: r.discount_type === 'fixed' ? 'fixed' : 'percentage',
+    discount_value: Number(r.discount_value || 0),
     min_spend: 0,
-    expiry_date: r.expiry_date ? new Date(r.expiry_date).toISOString().split('T')[0] : null,
+    expiry_date: r.expiry_date ? new Date(r.expiry_date).toISOString() : null,
     usage_limit: null,
     used_count: 0,
     is_active: !!r.is_active
@@ -1447,88 +1835,143 @@ export async function pgValidateCoupon(
   code: string,
   subtotal: number,
   productSubtotals: Record<number, number> = {}
-): Promise<{ valid: boolean; discount: number; message: string }> {
+): Promise<{
+  valid: boolean;
+  discount: number;
+  message: string;
+  coupon?: {
+    id: number;
+    code: string;
+    discount_type: 'percentage' | 'fixed';
+    discount_value: number;
+    product_id: number | null;
+    expiry_date: string | null;
+  };
+}> {
+  const cleanCode = code.trim();
+  if (!cleanCode) {
+    return { valid: false, discount: 0, message: 'Please enter a promo code.' };
+  }
+
   const res = await query(
-    `SELECT * FROM coupons
-     WHERE UPPER(code) = UPPER($1) AND is_active = TRUE
-       AND (expiry_date IS NULL OR expiry_date > CURRENT_TIMESTAMP)`,
-    [code.trim()]
+    `SELECT id, product_id, code, discount_type, discount_value::float, expiry_date, is_active
+     FROM coupons
+     WHERE UPPER(code) = UPPER($1)
+     LIMIT 1`,
+    [cleanCode]
   );
   if (res.rows.length === 0) {
-    return { valid: false, discount: 0, message: 'Invalid or expired promo code.' };
+    return { valid: false, discount: 0, message: 'Invalid promo code.' };
   }
 
   const coupon = res.rows[0];
+  if (!coupon.is_active) {
+    return { valid: false, discount: 0, message: 'This coupon code is currently inactive.' };
+  }
+  if (coupon.expiry_date) {
+    const expTime = new Date(coupon.expiry_date).getTime();
+    if (!Number.isNaN(expTime) && expTime <= Date.now()) {
+      return { valid: false, discount: 0, message: 'This coupon code has expired.' };
+    }
+  }
+
   const eligibleSubtotal = coupon.product_id
     ? Number(productSubtotals[Number(coupon.product_id)] || 0)
-    : subtotal;
+    : Number(subtotal || 0);
   if (eligibleSubtotal <= 0) {
     return { valid: false, discount: 0, message: 'This coupon does not apply to products in your cart.' };
   }
 
+  const dtype: 'percentage' | 'fixed' = coupon.discount_type === 'fixed' ? 'fixed' : 'percentage';
+  const rawValue = Math.max(0, Number(coupon.discount_value || 0));
   let discount = 0;
-  if (coupon.discount_type === 'percentage') {
-    discount = Math.round((eligibleSubtotal * parseFloat(coupon.discount_value)) / 100);
+  if (dtype === 'percentage') {
+    const pct = Math.min(100, rawValue);
+    discount = Math.round((eligibleSubtotal * pct) / 100);
   } else {
-    discount = Math.min(eligibleSubtotal, parseFloat(coupon.discount_value));
+    discount = Math.min(eligibleSubtotal, Math.round(rawValue));
   }
 
-  return { valid: true, discount, message: 'Coupon applied successfully!' };
+  return {
+    valid: true,
+    discount,
+    message: dtype === 'percentage'
+      ? `Coupon applied! ${rawValue}% off (-${discount.toLocaleString()} RWF)`
+      : `Coupon applied! -${discount.toLocaleString()} RWF off`,
+    coupon: {
+      id: coupon.id,
+      code: coupon.code,
+      discount_type: dtype,
+      discount_value: rawValue,
+      product_id: coupon.product_id ? Number(coupon.product_id) : null,
+      expiry_date: coupon.expiry_date ? new Date(coupon.expiry_date).toISOString() : null,
+    },
+  };
 }
 
 export async function pgSaveCoupon(coupon: Partial<Coupon> & { code: string; discount_value: number }): Promise<Coupon> {
+  const normalizedProductId = coupon.product_id && Number(coupon.product_id) > 0 ? Number(coupon.product_id) : null;
+  const normalizedExpiry = normalizeCouponExpiry(coupon.expiry_date);
+  const normalizedType = coupon.discount_type === 'fixed' ? 'fixed' : 'percentage';
+  const normalizedValue = Math.max(0, Number(coupon.discount_value || 0));
+
   if (coupon.id) {
     const sql = `
       UPDATE coupons SET
         code = UPPER($1),
-        discount_type = $2,
-        discount_value = $3,
-        expiry_date = $4,
-        is_active = $5
-      WHERE id = $6
+        product_id = $2,
+        discount_type = $3,
+        discount_value = $4,
+        expiry_date = $5,
+        is_active = $6
+      WHERE id = $7
       RETURNING *
     `;
     const res = await query(sql, [
       coupon.code.trim(),
-      coupon.discount_type ?? 'percentage',
-      coupon.discount_value,
-      coupon.expiry_date ? new Date(coupon.expiry_date) : null,
+      normalizedProductId,
+      normalizedType,
+      normalizedValue,
+      normalizedExpiry,
       coupon.is_active ?? true,
       coupon.id
     ]);
     const r = res.rows[0];
     return {
       id: r.id,
+      product_id: r.product_id ?? null,
       code: r.code,
-      discount_type: r.discount_type,
+      discount_type: r.discount_type === 'fixed' ? 'fixed' : 'percentage',
       discount_value: parseFloat(r.discount_value),
       min_spend: 0,
-      expiry_date: r.expiry_date,
+      expiry_date: r.expiry_date ? new Date(r.expiry_date).toISOString() : null,
       is_active: !!r.is_active,
       used_count: 0
     };
   }
 
   const sql = `
-    INSERT INTO coupons (code, discount_type, discount_value, expiry_date, is_active)
-    VALUES (UPPER($1), $2, $3, $4, $5)
+    INSERT INTO coupons (code, product_id, discount_type, discount_value, expiry_date, is_active)
+    VALUES (UPPER($1), $2, $3, $4, $5, $6)
     RETURNING *
   `;
   const res = await query(sql, [
     coupon.code.trim(),
-    coupon.discount_type ?? 'percentage',
-    coupon.discount_value,
-    coupon.expiry_date ? new Date(coupon.expiry_date) : null,
+    normalizedProductId,
+    normalizedType,
+    normalizedValue,
+    normalizedExpiry,
     coupon.is_active ?? true
   ]);
   const r = res.rows[0];
   return {
     id: r.id,
+    product_id: r.product_id ?? null,
     code: r.code,
-    discount_type: r.discount_type,
+    discount_type: r.discount_type === 'fixed' ? 'fixed' : 'percentage',
     discount_value: parseFloat(r.discount_value),
     min_spend: 0,
-    expiry_date: r.expiry_date,
+    expiry_date: r.expiry_date ? new Date(r.expiry_date).toISOString() : null,
     is_active: !!r.is_active,
     used_count: 0
   };
@@ -1686,22 +2129,27 @@ export async function pgGetStoreSettings(): Promise<StoreSettings> {
 }
 
 export async function pgUpdateStoreSettings(settings: Partial<StoreSettings>): Promise<StoreSettings> {
-  const entries: [string, string][] = [];
+  const deduped = new Map<string, string>();
   for (const [rawKey, rawVal] of Object.entries(settings)) {
     if (rawVal === undefined || rawVal === null) continue;
     if (rawKey === 'support_email') {
-      entries.push(['contact_email', String(rawVal)]);
+      deduped.set('contact_email', String(rawVal));
     } else if (ALLOWED_SETTINGS_KEYS.has(rawKey)) {
-      entries.push([rawKey, String(rawVal)]);
+      deduped.set(rawKey, String(rawVal));
     }
   }
 
-  for (const [k, v] of entries) {
-    await query(`
-      INSERT INTO settings (setting_key, setting_value)
-      VALUES ($1, $2)
-      ON CONFLICT (setting_key) DO UPDATE SET setting_value = EXCLUDED.setting_value
-    `, [k, v]);
+  const entries = Array.from(deduped.entries());
+  if (entries.length > 0) {
+    const keys = entries.map(([k]) => k);
+    const values = entries.map(([, v]) => v);
+    await query(
+      `INSERT INTO settings (setting_key, setting_value)
+       SELECT k, v
+       FROM unnest($1::text[], $2::text[]) AS t(k, v)
+       ON CONFLICT (setting_key) DO UPDATE SET setting_value = EXCLUDED.setting_value`,
+      [keys, values]
+    );
   }
 
   return pgGetStoreSettings();
@@ -1904,7 +2352,19 @@ export async function pgGetPayments() {
     SELECT 
       p.id, p.order_id, o.order_number, p.amount::float, p.payment_method,
       p.transaction_id, p.status, p.payment_date, p.created_at,
-      COALESCE(u.first_name || ' ' || u.last_name, o.shipping_name) AS customer_name
+      COALESCE(NULLIF(TRIM(CONCAT(COALESCE(u.first_name, ''), ' ', COALESCE(u.last_name, ''))), ''), o.shipping_name, 'Customer') AS customer_name,
+      COALESCE(u.email, o.guest_email, '') AS customer_email,
+      COALESCE((
+        SELECT json_agg(json_build_object(
+          'name', COALESCE(pr.name, 'Item'),
+          'quantity', oi.quantity,
+          'color', COALESCE(oi.color, ''),
+          'size', COALESCE(oi.size, '')
+        ) ORDER BY oi.id ASC)
+        FROM order_items oi
+        LEFT JOIN products pr ON pr.id = oi.product_id
+        WHERE oi.order_id = p.order_id
+      ), '[]'::json) AS items
     FROM payments p
     LEFT JOIN orders o ON p.order_id = o.id
     LEFT JOIN users u ON p.user_id = u.id

@@ -6,6 +6,7 @@ import Swal from 'sweetalert2';
 import { Category } from '@/types';
 import { useAuth } from '@/context/AuthContext';
 import { ActionMenu } from '@/components/admin/ActionMenu';
+import { AdminPagination, usePagination } from '@/components/admin/AdminPagination';
 
 function imgSrc(img?: string | null) {
   if (!img) return '';
@@ -19,6 +20,7 @@ export default function AdminCategoriesPage() {
 
   const [categories, setCategories] = useState<Category[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
 
   // Add modal
@@ -41,12 +43,16 @@ export default function AdminCategoriesPage() {
 
   const loadCategories = async () => {
     setLoading(true);
+    setLoadError('');
     try {
-      const res = await fetch('/api/categories');
-      const data = await res.json();
-      if (Array.isArray(data.categories)) setCategories(data.categories);
+      const res = await fetch('/api/categories', { credentials: 'include', cache: 'no-store' });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data || !Array.isArray(data.categories)) {
+        throw new Error(data?.message || 'Unable to load categories.');
+      }
+      setCategories(data.categories);
     } catch (err) {
-      console.error(err);
+      setLoadError(err instanceof Error ? err.message : 'Unable to load categories.');
     } finally {
       setLoading(false);
     }
@@ -85,7 +91,7 @@ export default function AdminCategoriesPage() {
     if (file) {
       const fd = new FormData();
       fd.append('file', file);
-      const up = await fetch('/api/upload', { method: 'POST', body: fd });
+      const up = await fetch('/api/upload', { method: 'POST', credentials: 'include', body: fd });
       const data = await up.json();
       if (data.status === 'success' && data.filename) return data.filename;
       if (Array.isArray(data.filenames) && data.filenames[0]) return data.filenames[0];
@@ -108,6 +114,7 @@ export default function AdminCategoriesPage() {
       const image = await uploadIfNeeded(addImageFile, addImageUrl);
       const res = await fetch('/api/categories', {
         method: 'POST',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           name: finalName,
@@ -163,6 +170,7 @@ export default function AdminCategoriesPage() {
       if (image) payload.image = image;
       const res = await fetch('/api/categories', {
         method: 'POST',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
       });
@@ -190,7 +198,7 @@ export default function AdminCategoriesPage() {
       reverseButtons: true,
     });
     if (!confirm.isConfirmed) return;
-    const res = await fetch(`/api/categories?id=${cat.id}`, { method: 'DELETE' });
+    const res = await fetch(`/api/categories?id=${cat.id}`, { method: 'DELETE', credentials: 'include' });
     const data = await res.json();
     if (res.ok && data.status === 'success') {
       setSelectedIds(prev => prev.filter(id => id !== cat.id));
@@ -216,7 +224,7 @@ export default function AdminCategoriesPage() {
     if (!confirm.isConfirmed) return;
     let deleted = 0;
     for (const id of selectedIds) {
-      const res = await fetch(`/api/categories?id=${id}`, { method: 'DELETE' });
+      const res = await fetch(`/api/categories?id=${id}`, { method: 'DELETE', credentials: 'include' });
       if (res.ok) deleted++;
     }
     setSelectedIds([]);
@@ -224,11 +232,19 @@ export default function AdminCategoriesPage() {
     loadCategories();
   };
 
+  const catPager = usePagination(orderedCategories, 12);
   const toggleAll = (checked: boolean) => setSelectedIds(checked ? orderedCategories.map(c => c.id) : []);
   const toggleOne = (id: number) => setSelectedIds(prev => (prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]));
 
   return (
     <div>
+      {loadError && (
+        <div className="alert alert-danger border-0 shadow-sm rounded-3 mb-3 d-flex align-items-center justify-content-between gap-2">
+          <span><i className="fas fa-exclamation-circle me-2"></i>{loadError}</span>
+          <button type="button" className="btn btn-sm btn-outline-danger" onClick={loadCategories}>Retry</button>
+        </div>
+      )}
+
       {isDataEntry ? (
         <div
           className="alert alert-info border-0 shadow-sm rounded-3 mb-3 py-2 px-3 d-flex align-items-center justify-content-between flex-wrap gap-2"
@@ -300,7 +316,8 @@ export default function AdminCategoriesPage() {
                   </td>
                 </tr>
               ) : (
-                orderedCategories.map((c, idx) => {
+                catPager.paginatedItems.map((c, idx) => {
+                  const rowNum = catPager.startIndex + idx + 1;
                   const pic = imgSrc(c.image);
                   return (
                     <tr key={c.id} className={selectedIds.includes(c.id) ? 'table-active' : ''}>
@@ -314,7 +331,7 @@ export default function AdminCategoriesPage() {
                           />
                         </td>
                       )}
-                      <td className="text-muted fw-bold">{idx + 1}</td>
+                      <td className="text-muted fw-bold">{rowNum}</td>
                       <td>
                         {pic ? (
                           <img
@@ -378,6 +395,13 @@ export default function AdminCategoriesPage() {
             </tbody>
           </table>
         </div>
+        <AdminPagination
+          page={catPager.page}
+          pageSize={catPager.pageSize}
+          totalItems={catPager.totalItems}
+          onPageChange={catPager.setPage}
+          onPageSizeChange={catPager.setPageSize}
+        />
       </div>
 
       {/* Add Category Modal */}

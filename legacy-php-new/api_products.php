@@ -37,12 +37,14 @@ function render_product_card_api($p, $wishlist_ids, $order_status, $order_msg) {
     $fav_active = $is_fav ? 'active' : '';
     ob_start();
     ?>
-    <div class="col-5th" data-aos="fade-up">
+    <div class="col-5th">
       <div class="product-card h-100">
         <a href="<?= htmlspecialchars(product_url((int) $p['id']), ENT_QUOTES, 'UTF-8') ?>" class="text-decoration-none">
             <div class="product-image">
-              <?php if(isset($p['image']) && $p['image'] && file_exists('uploads/' . $p['image'])): ?>
-                  <img src="uploads/<?= htmlspecialchars($p['image']) ?>" alt="<?= htmlspecialchars($p['name']) ?>" loading="lazy">
+              <?php
+              $p_img_src = product_image_url($p['image'] ?? '');
+              if (!empty($p_img_src)): ?>
+                  <img src="<?= htmlspecialchars($p_img_src) ?>" alt="<?= htmlspecialchars($p['name']) ?>" loading="lazy" decoding="async" width="300" height="300">
               <?php else: ?>
                   <i class="fas fa-box text-muted"></i>
               <?php endif; ?>

@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useAuth } from '@/context/AuthContext';
+import Swal from 'sweetalert2';
 import type { Order, OrderStatus } from '@/types';
 
 type RiderTab = 'active' | 'completed';
@@ -92,7 +93,19 @@ export default function RiderPortalPage() {
   }, [activeOrders, completedOrders, filter, search]);
 
   const updateOrderStatus = async (order: Order, status: OrderStatus, reason?: string): Promise<boolean> => {
-    if (status === 'Delivery Requested' && !window.confirm(`Submit delivery for order ${order.order_number} for manager approval?`)) return false;
+    if (status === 'Delivery Requested') {
+      const confirm = await Swal.fire({
+        title: 'Submit Delivery?',
+        text: `Submit delivery for order ${order.order_number} for manager approval?`,
+        icon: 'question',
+        showCancelButton: true,
+        confirmButtonColor: '#2563eb',
+        confirmButtonText: 'Yes, Submit',
+        cancelButtonText: 'Cancel',
+        reverseButtons: true,
+      });
+      if (!confirm.isConfirmed) return false;
+    }
     if (status === 'Failed' && !reason) return false;
 
     setUpdatingOrder(order.id);
@@ -192,8 +205,24 @@ export default function RiderPortalPage() {
           <span className="badge bg-success bg-opacity-25 text-white border border-success border-opacity-50 rounded-pill px-2 py-1 small d-none d-sm-inline-flex align-items-center gap-1">
             <span className="rounded-circle bg-success" style={{ width: 7, height: 7, display: 'inline-block' }}></span>On Duty
           </span>
-          <button type="button" onClick={() => { if (window.confirm('Sign out from Rider Dashboard?')) void logout(); }} className="btn btn-sm btn-outline-light rounded-pill px-3 py-1 fw-bold">
-            <i className="fas fa-sign-out-alt me-1" aria-hidden="true"></i>Logout
+          <button
+            type="button"
+            onClick={async () => {
+              const confirm = await Swal.fire({
+                title: 'Confirm Logout',
+                text: 'Sign out from Rider Dashboard?',
+                icon: 'question',
+                showCancelButton: true,
+                confirmButtonColor: '#dc2626',
+                confirmButtonText: 'Yes, Logout',
+                cancelButtonText: 'Cancel',
+                reverseButtons: true,
+              });
+              if (confirm.isConfirmed) void logout();
+            }}
+            className="btn btn-sm btn-outline-light rounded-pill px-3 py-1 fw-bold"
+          >
+            Logout
           </button>
         </div>
       </header>

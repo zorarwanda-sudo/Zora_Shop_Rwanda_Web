@@ -5,7 +5,12 @@ import path from 'path';
 import { getClient, query, isDatabaseConfigured } from '../db/postgres';
 import { verifyPassword, hashPassword } from '../utils/auth';
 import { pgLogActivity } from '../db/postgres-db';
-import { isMailConfigured, sendPasswordResetEmail } from '../utils/mailer';
+import {
+  isMailConfigured,
+  sendPasswordResetEmail,
+  sendAccountCreatedEmail,
+  sendAccountDeletedEmail,
+} from '../utils/mailer';
 import {
   createUserSession,
   getSessionUser,
@@ -138,6 +143,14 @@ router.post('/register', async (req: Request, res: Response) => {
     const user = insertRes.rows[0];
     const sessionToken = await createUserSession(user.id);
     setSessionCookie(res, sessionToken);
+
+    void sendAccountCreatedEmail({
+      first_name: user.first_name,
+      last_name: user.last_name,
+      email: user.email,
+      phone: user.phone,
+      created_at: user.created_at,
+    }).catch(mailErr => console.error('Account created email failed:', mailErr));
 
     return res.status(201).json({
       status: 'success',
@@ -321,6 +334,13 @@ router.delete('/account', async (req: Request, res: Response) => {
     await client.query('COMMIT');
     await removeProfilePicture(account.profile_picture, user.id);
     clearSessionCookie(res);
+
+    void sendAccountDeletedEmail({
+      name: customerName,
+      email: account.email,
+      deleted_at: new Date(),
+    }).catch(mailErr => console.error('Account deleted email failed:', mailErr));
+
     return res.json({
       status: 'success',
       message: 'Your account has been deleted successfully. Your past order history is preserved for store records.',

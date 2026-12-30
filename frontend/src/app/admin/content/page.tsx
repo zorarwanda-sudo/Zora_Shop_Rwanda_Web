@@ -3,6 +3,7 @@
 import React, { useEffect, useState } from 'react';
 import Swal from 'sweetalert2';
 import { ActionMenu } from '@/components/admin/ActionMenu';
+import { AdminPagination, usePagination } from '@/components/admin/AdminPagination';
 
 interface PageRow {
   id: number;
@@ -142,6 +143,7 @@ export default function AdminContentPage() {
     }
   };
 
+  const contentPager = usePagination(pages, 12);
   const toggleAll = (checked: boolean) => setSelectedIds(checked ? pages.map(p => p.id) : []);
   const toggleOne = (id: number) => setSelectedIds(prev => (prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]));
 
@@ -218,12 +220,12 @@ export default function AdminContentPage() {
               ) : pages.length === 0 ? (
                 <tr><td colSpan={6} className="text-center text-muted py-4">No custom pages created yet.</td></tr>
               ) : (
-                pages.map((row, idx) => (
+                contentPager.paginatedItems.map((row, idx) => (
                   <tr key={row.id}>
                     <td>
                       <input type="checkbox" className="form-check-input" checked={selectedIds.includes(row.id)} onChange={() => toggleOne(row.id)} />
                     </td>
-                    <td className="text-muted fw-bold">{idx + 1}</td>
+                    <td className="text-muted fw-bold">{contentPager.startIndex + idx + 1}</td>
                     <td className="fw-bold" style={{ color: 'var(--text)' }}>{row.title}</td>
                     <td><span className="badge bg-light text-dark border">/page/{row.slug}</span></td>
                     <td className="text-muted text-nowrap">
@@ -253,6 +255,13 @@ export default function AdminContentPage() {
             </tbody>
           </table>
         </div>
+        <AdminPagination
+          page={contentPager.page}
+          pageSize={contentPager.pageSize}
+          totalItems={contentPager.totalItems}
+          onPageChange={contentPager.setPage}
+          onPageSizeChange={contentPager.setPageSize}
+        />
       </div>
 
       {editPage && (

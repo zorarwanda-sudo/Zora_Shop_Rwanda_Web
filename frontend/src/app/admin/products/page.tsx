@@ -7,22 +7,28 @@ import { Product, Category } from '@/types';
 import Swal from 'sweetalert2';
 import { useAuth } from '@/context/AuthContext';
 import ActionMenu from '@/components/admin/ActionMenu';
+import { AdminPagination, usePagination } from '@/components/admin/AdminPagination';
+import { productUrl } from '@/lib/productUrl';
 
 function AdminProductsContent() {
   const searchParams = useSearchParams();
   const { user } = useAuth();
   const isDataEntry = user?.role === 'data_entry';
   const urlSearch = searchParams.get('search');
+  const urlCategory = searchParams.get('category');
   const urlStatus = searchParams.get('status');
+  const urlAddedBy = searchParams.get('added_by');
 
   const [products, setProducts] = useState<Product[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [search, setSearch] = useState(urlSearch || '');
-  const [selectedCategory, setSelectedCategory] = useState('all');
+  const [selectedCategory, setSelectedCategory] = useState(urlCategory || 'all');
   const [selectedStatus, setSelectedStatus] = useState<'all' | 'active' | 'draft'>(
     urlStatus === 'draft' || urlStatus === 'active' ? urlStatus : 'all'
   );
+  const [addedByFilter, setAddedByFilter] = useState<string>(urlAddedBy || '');
 
   // Bulk selection state
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
@@ -50,18 +56,25 @@ function AdminProductsContent() {
 
   const loadData = async () => {
     setLoading(true);
+    setLoadError('');
     try {
+      const pParams = new URLSearchParams({ limit: '500', status: 'all', sort: 'admin_default' });
+      if (addedByFilter) pParams.set('addedBy', addedByFilter);
       const [pRes, cRes] = await Promise.all([
-        fetch('/api/products?limit=150&status=all'),
-        fetch('/api/categories'),
+        fetch(`/api/products?${pParams.toString()}`, { credentials: 'include', cache: 'no-store' }),
+        fetch('/api/categories', { credentials: 'include', cache: 'no-store' }),
       ]);
-      const pData = await pRes.json();
-      const cData = await cRes.json();
+      const pData = await pRes.json().catch(() => null);
+      const cData = await cRes.json().catch(() => null);
 
-      if (pData.products) setProducts(pData.products);
-      if (cData.categories) setCategories(cData.categories);
+      if (!pRes.ok || !pData || pData.status !== 'success') {
+        throw new Error(pData?.message || `Failed to load products (${pRes.status}).`);
+      }
+      setProducts(Array.isArray(pData.products) ? pData.products : []);
+      if (cData && Array.isArray(cData.categories)) setCategories(cData.categories);
     } catch (err) {
       console.error('Error fetching products:', err);
+      setLoadError(err instanceof Error ? err.message : 'Unable to load products from database.');
     } finally {
       setLoading(false);
     }
@@ -69,7 +82,11 @@ function AdminProductsContent() {
 
   useEffect(() => {
     loadData();
-  }, []);
+  }, [addedByFilter]);
+
+  useEffect(() => {
+    setAddedByFilter(urlAddedBy || '');
+  }, [urlAddedBy]);
 
   useEffect(() => {
     if (urlSearch !== null) {
@@ -275,13 +292,75 @@ function AdminProductsContent() {
     }
   };
 
+  const handleMarkOutOfStock = async (prod: Product) => {
+    const confirm = await Swal.fire({
+      title: 'Mark this product as out of stock?',
+      text: prod.name,
+      icon: 'warning',
+      showCancelButton: true,
+      confirmButtonColor: '#f59e0b',
+      confirmButtonText: 'Mark Out of Stock',
+    });
+    if (!confirm.isConfirmed) return;
+    try {
+      const res = await fetch(`/api/products/${prod.id}`, {
+        method: 'PATCH',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ stock: 0, base_stock: 0, status: 'draft' }),
+      });
+      const data = await res.json();
+      if (!res.ok || data.status !== 'success') throw new Error(data.message || 'Failed to update stock.');
+      Swal.fire({ toast: true, position: 'top-end', icon: 'success', title: 'Marked out of stock (moved to Draft)', timer: 1600, showConfirmButton: false });
+      loadData();
+    } catch (err) {
+      Swal.fire('Error', err instanceof Error ? err.message : 'Unable to update stock.', 'error');
+    }
+  };
+
+  const categoryMap = new Map<number, Category>();
+  categories.forEach(c => categoryMap.set(c.id, c));
+
+  const matchedCategories = search.trim()
+    ? categories
+        .filter(c => {
+          const q = search.trim().toLowerCase();
+          return (
+            c.name.toLowerCase().includes(q) ||
+            (c.name_en || '').toLowerCase().includes(q) ||
+            (c.name_rw || '').toLowerCase().includes(q)
+          );
+        })
+        .slice(0, 5)
+    : [];
+
   const filteredProducts = products.filter((p) => {
-    const matchesSearch = p.name.toLowerCase().includes(search.toLowerCase());
+    const q = search.trim().toLowerCase();
+    const matchesSearch = !q || [
+      p.name,
+      p.brand || '',
+      p.sku || '',
+      p.cat_name || '',
+      p.cat_name_en || '',
+      p.cat_name_rw || '',
+      p.parent_cat_name || '',
+      ...(p.tags || []),
+    ].join(' ').toLowerCase().includes(q);
+    const catIdNum = Number(selectedCategory);
+    const prodCat = p.category_id ? categoryMap.get(p.category_id) : undefined;
     const matchesCategory =
-      selectedCategory === 'all' || p.category_id?.toString() === selectedCategory;
+      selectedCategory === 'all' ||
+      p.category_id?.toString() === selectedCategory ||
+      (prodCat?.parent_id != null && prodCat.parent_id === catIdNum);
     const matchesStatus = selectedStatus === 'all' || (p.status ?? 'active') === selectedStatus;
     return matchesSearch && matchesCategory && matchesStatus;
   });
+
+  const addedByCreatorName = addedByFilter
+    ? (products.find(p => String(p.created_by) === addedByFilter)?.creator_name || `User #${addedByFilter}`)
+    : '';
+
+  const prodPager = usePagination(filteredProducts, 12);
 
   const toggleSelectAll = (checked: boolean) => {
     setSelectedIds(checked ? filteredProducts.map(p => p.id) : []);
@@ -332,55 +411,74 @@ function AdminProductsContent() {
         </Link>
       </div>
 
-      {/* FILTER CONTROLS */}
-      <div className="admin-card mb-3 p-2 px-3">
-        <div className="row g-2 align-items-center">
-          <div className="col-12 col-md-5">
-            <div className="input-group input-group-sm">
-              <span className="input-group-text bg-transparent border-end-0 text-muted">
-                <i className="fas fa-search"></i>
-              </span>
-              <input
-                type="text"
-                className="form-control border-start-0"
-                placeholder="Search products..."
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-              />
-            </div>
-          </div>
-          <div className="col-6 col-md-3">
-            <select
-              className="form-select form-select-sm"
-              value={selectedCategory}
-              onChange={(e) => setSelectedCategory(e.target.value)}
-            >
-              <option value="all">All Categories</option>
-              {categories.map((c) => (
-                <option key={c.id} value={c.id.toString()}>
-                  {c.parent_id ? `↳ ${c.name}` : c.name}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div className="col-6 col-md-2">
-            <select
-              className="form-select form-select-sm"
-              value={selectedStatus}
-              onChange={event => setSelectedStatus(event.target.value as 'all' | 'active' | 'draft')}
-              aria-label="Filter products by status"
-            >
-              <option value="all">All Statuses</option>
-              {!isDataEntry && <option value="active">Active</option>}
-              {!isDataEntry && <option value="draft">Draft</option>}
-            </select>
-          </div>
-          <div className="col-12 col-md-2 text-md-end">
-            <div className="text-muted small">
-              <strong>{filteredProducts.length}</strong> items
-            </div>
-          </div>
+      {loadError && (
+        <div className="alert alert-danger border-0 shadow-sm rounded-3 mb-3 d-flex align-items-center justify-content-between gap-2">
+          <span><i className="fas fa-exclamation-circle me-2"></i>{loadError}</span>
+          <button type="button" className="btn btn-sm btn-outline-danger" onClick={loadData}>Retry</button>
         </div>
+      )}
+
+      {!isDataEntry && addedByFilter && (
+        <div
+          className="alert alert-info border-0 shadow-sm rounded-3 mb-3 py-2 px-3 d-flex align-items-center justify-content-between flex-wrap gap-2"
+          style={{ background: 'var(--bg3)', border: '1px solid var(--border)', color: 'var(--text)', fontSize: '0.82rem' }}
+        >
+          <div>
+            <i className="fas fa-user-check text-primary me-2"></i>
+            Showing products added by <strong>{addedByCreatorName}</strong>
+          </div>
+          <Link href="/admin/products" className="btn btn-sm btn-outline-secondary py-0 px-2" style={{ fontSize: '0.74rem' }}>
+            <i className="fas fa-times me-1"></i>Clear User Filter
+          </Link>
+        </div>
+      )}
+
+      {isDataEntry && (
+        <div
+          className="alert alert-info border-0 shadow-sm rounded-3 mb-3 py-2 px-3"
+          style={{ background: 'var(--bg3)', border: '1px solid var(--border)', color: 'var(--text)', fontSize: '0.82rem' }}
+        >
+          <i className="fas fa-user-tag text-primary me-2"></i>Showing only the products <strong>you added</strong>.
+        </div>
+      )}
+
+      {/* FLOATING 3-COLUMN FILTER BAR (1:1 from PHP screenshot) */}
+      <div className="product-filters" role="search">
+        <div className="product-filter-search">
+          <i className="fas fa-search search-icon" aria-hidden="true"></i>
+          <input
+            type="search"
+            className="product-filter-control"
+            placeholder="Search products..."
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            aria-label="Search products"
+            autoComplete="off"
+          />
+        </div>
+        <select
+          className="form-select product-filter-control product-filter-select"
+          value={selectedCategory}
+          onChange={(e) => setSelectedCategory(e.target.value)}
+          aria-label="Filter by category"
+        >
+          <option value="all">All Categories</option>
+          {categories.filter(c => !c.parent_id).map((c) => (
+            <option key={c.id} value={c.id.toString()}>
+              {c.name}
+            </option>
+          ))}
+        </select>
+        <select
+          className="form-select product-filter-control product-filter-select"
+          value={selectedStatus}
+          onChange={event => setSelectedStatus(event.target.value as 'all' | 'active' | 'draft')}
+          aria-label="Filter products by status"
+        >
+          <option value="all">All Statuses</option>
+          {!isDataEntry && <option value="active">Active</option>}
+          {!isDataEntry && <option value="draft">Draft</option>}
+        </select>
       </div>
 
       {/* BULK ACTION BAR */}
@@ -398,6 +496,32 @@ function AdminProductsContent() {
               <i className="fas fa-trash-alt me-1"></i> Delete Selected
             </button>
           </div>
+        </div>
+      )}
+
+      {/* CATEGORY MATCH BANNER (matching products.php) */}
+      {matchedCategories.length > 0 && (
+        <div
+          className="alert alert-info py-2 px-3 mb-2 rounded-2 d-flex align-items-center justify-content-between flex-wrap gap-1"
+          style={{ background: 'var(--bg3)', border: '1px solid var(--border)', color: 'var(--text)', fontSize: '0.8rem' }}
+        >
+          <div className="d-flex align-items-center flex-wrap gap-1">
+            <i className="fas fa-folder-open text-primary me-1"></i>
+            <span className="fw-semibold">Match:</span>
+            {matchedCategories.map(mc => {
+              const parent = mc.parent_id ? categoryMap.get(mc.parent_id) : undefined;
+              const title = parent ? `${parent.name} › ${mc.name}` : mc.name;
+              return (
+                <span key={mc.id} className="badge bg-primary text-white px-2 py-1" style={{ fontSize: '0.73rem' }}>
+                  <i className="fas fa-tag me-1"></i>{title}
+                </span>
+              );
+            })}
+            <span className="text-muted small" style={{ fontSize: '0.72rem' }}>&bull; Filtered by matched category</span>
+          </div>
+          <span className="badge rounded-pill bg-light text-dark border py-1 px-2" style={{ fontSize: '0.72rem' }}>
+            {filteredProducts.length} product{filteredProducts.length === 1 ? '' : 's'}
+          </span>
         </div>
       )}
 
@@ -445,12 +569,19 @@ function AdminProductsContent() {
                   </td>
                 </tr>
               ) : (
-                filteredProducts.map((prod, idx) => {
+                prodPager.paginatedItems.map((prod, idx) => {
+                  const rowNum = prodPager.startIndex + idx + 1;
                   const imgSrc = prod.image
                     ? prod.image.startsWith('http') || prod.image.startsWith('/uploads')
                       ? prod.image
                       : `/uploads/${prod.image}`
                     : '/uploads/default_product.jpg';
+
+                  const varStock = Number(prod.var_stock || 0);
+                  const baseStock = prod.base_stock != null ? Number(prod.base_stock) : Math.max(0, prod.stock - varStock);
+                  const catDisplay = prod.parent_cat_name
+                    ? `${prod.parent_cat_name} › ${prod.cat_name || prod.category_name || 'None'}`
+                    : (prod.cat_name || prod.category_name || 'None');
 
                   return (
                     <tr key={prod.id} className={selectedIds.includes(prod.id) ? 'table-active' : ''}>
@@ -465,7 +596,7 @@ function AdminProductsContent() {
                           />
                         </td>
                       )}
-                      <td className="text-muted fw-bold">{idx + 1}</td>
+                      <td className="text-muted fw-bold">{rowNum}</td>
                       <td>
                         <Link href={`/admin/products/${prod.id}/edit`} className="d-inline-block text-decoration-none">
                           <img
@@ -473,68 +604,87 @@ function AdminProductsContent() {
                             alt={prod.name}
                             className="product-img-preview"
                             style={{
-                              width: '46px',
-                              height: '46px',
+                              width: '50px',
+                              height: '50px',
                               borderRadius: '8px',
                               objectFit: 'cover',
                               border: '1px solid var(--border)',
                             }}
                             onError={(e: any) => {
-                              e.target.src = '/uploads/Logo.png';
+                              e.currentTarget.src = '/uploads/Logo.png';
                             }}
                           />
                         </Link>
                       </td>
                       <td className="fw-bold">
-                        <Link
-                          href={`/admin/products/${prod.id}/edit`}
-                          className="text-reset text-decoration-none d-block text-truncate"
-                          style={{ maxWidth: '250px' }}
-                        >
-                          {prod.name}
-                        </Link>
-                        {prod.discount_price && (
-                          <small className="text-danger fw-semibold" style={{ fontSize: '0.72rem' }}>
-                            Promo: {prod.discount_price.toLocaleString()} RWF
-                          </small>
-                        )}
-                      </td>
-                      <td>
-                        <span className="badge" style={{ background: 'var(--bg3)', color: 'var(--text)', border: '1px solid var(--border)' }}>
-                          {prod.cat_name || prod.category_name || 'None'}
-                        </span>
-                      </td>
-                      <td className="text-primary fw-bold">
-                        {prod.price.toLocaleString()} RFW
-                        {prod.old_price && (
-                          <div className="text-muted text-decoration-line-through fw-normal" style={{ fontSize: '0.7rem' }}>
-                            {prod.old_price.toLocaleString()} RFW
+                        <div className="d-flex align-items-center gap-1 flex-wrap">
+                          <Link
+                            href={`/admin/products/${prod.id}/edit`}
+                            className="text-reset text-decoration-none"
+                            style={{ maxWidth: '260px' }}
+                          >
+                            {prod.name}
+                          </Link>
+                          {prod.status === 'draft' && (
+                            <span className="badge bg-warning text-dark ms-1">Draft</span>
+                          )}
+                        </div>
+                        {!isDataEntry && prod.creator_name && (
+                          <div className="text-muted fw-normal" style={{ fontSize: '0.72rem', marginTop: '2px' }}>
+                            <i className="fas fa-user-edit me-1 opacity-75"></i>
+                            {prod.creator_name}
                           </div>
                         )}
                       </td>
                       <td>
+                        <span
+                          className="badge"
+                          style={{
+                            background: 'var(--bg3)',
+                            color: 'var(--text)',
+                            border: '1px solid var(--border)',
+                            borderRadius: '6px',
+                            padding: '4px 10px',
+                            fontWeight: 600,
+                            fontSize: '0.72rem',
+                          }}
+                        >
+                          {catDisplay}
+                        </span>
+                      </td>
+                      <td className="text-primary fw-bold text-nowrap">
+                        {prod.price.toLocaleString()} RFW
+                      </td>
+                      <td className="text-nowrap">
                         {prod.stock > 0 ? (
-                          <span className="status-badge delivered">{prod.stock} in stock</span>
+                          <>
+                            <span style={{ color: 'var(--text2)', fontSize: '0.82rem', fontWeight: 500 }}>
+                              {prod.stock} in stock
+                            </span>
+                            {varStock > 0 && (
+                              <div className="text-muted" style={{ fontSize: '0.7rem', marginTop: '2px' }} title={`Base: ${baseStock} | Variations: ${varStock}`}>
+                                Base: <strong>{baseStock}</strong> &bull; Var: <strong>{varStock}</strong>
+                              </div>
+                            )}
+                          </>
                         ) : (
-                          <span className="status-badge cancelled">
-                            <i className="fas fa-times-circle me-1"></i> Out of Stock (0)
-                          </span>
+                          <span className="zora-status-pill is-out">Out of Stock (0)</span>
                         )}
                       </td>
                       <td>
-                        <span className={`status-badge ${prod.status === 'draft' ? 'pending' : 'delivered'}`}>
+                        <span className={`zora-status-pill ${prod.status === 'draft' ? 'is-draft' : 'is-active'}`}>
                           {prod.status === 'draft' ? 'Draft' : 'Active'}
                         </span>
                       </td>
                       <td>
                         {isDataEntry ? (
-                          <Link
-                            href={`/admin/products/${prod.id}/edit`}
-                            className="btn btn-sm btn-outline-primary"
-                            title="Edit Product"
-                          >
-                            <i className="fas fa-edit me-1"></i> Edit
-                          </Link>
+                          prod.status === 'active' ? (
+                            <Link href={productUrl(prod.id)} target="_blank" rel="noopener noreferrer" className="btn btn-sm btn-outline-primary">
+                              <i className="fas fa-external-link-alt me-1"></i> View
+                            </Link>
+                          ) : (
+                            <span className="badge bg-secondary-subtle text-secondary border" style={{ fontSize: '0.7rem' }}>Added by you</span>
+                          )
                         ) : (
                           <ActionMenu
                             items={[
@@ -556,6 +706,21 @@ function AdminProductsContent() {
                                 iconClass: 'text-warning',
                                 onClick: () => openColorsModal(prod),
                               },
+                              prod.stock > 0
+                                ? {
+                                    label: 'Mark as Out of Stock',
+                                    icon: 'fas fa-ban',
+                                    iconClass: 'text-warning',
+                                    className: 'text-warning',
+                                    onClick: () => handleMarkOutOfStock(prod),
+                                  }
+                                : {
+                                    label: 'Restock Product',
+                                    icon: 'fas fa-boxes',
+                                    iconClass: 'text-success',
+                                    className: 'text-success',
+                                    href: `/admin/products/${prod.id}/edit`,
+                                  },
                               {
                                 label: 'Delete Product',
                                 icon: 'fas fa-trash',
@@ -575,6 +740,13 @@ function AdminProductsContent() {
             </tbody>
           </table>
         </div>
+        <AdminPagination
+          page={prodPager.page}
+          pageSize={prodPager.pageSize}
+          totalItems={prodPager.totalItems}
+          onPageChange={prodPager.setPage}
+          onPageSizeChange={prodPager.setPageSize}
+        />
       </div>
 
       {/* EDIT PRODUCT MODAL */}

@@ -36,11 +36,28 @@ if (mysqli_num_rows($result) === 0) {
 
 $order = mysqli_fetch_assoc($result);
 
-// Get subtotal from order_items
-$items_q = "SELECT SUM(price * quantity) as subtotal FROM order_items WHERE order_id = $order_id";
-$items_res = mysqli_query($conn, $items_q);
-$items_row = mysqli_fetch_assoc($items_res);
-$subtotal = $items_row['subtotal'] ?? 0;
+// Fetch ordered items with product name, variant options, small image, quantity, and price
+$order_items = [];
+$subtotal = 0;
+$items_list_q = "SELECT oi.product_id, COALESCE(p.name, CONCAT('Product #', oi.product_id)) AS name, p.image AS default_image, oi.color, oi.size, SUM(oi.quantity) AS quantity, oi.price,
+    (SELECT image_path FROM product_images WHERE product_id = oi.product_id AND color_name = oi.color COLLATE utf8mb4_unicode_ci LIMIT 1) AS color_image
+    FROM order_items oi
+    LEFT JOIN products p ON oi.product_id = p.id
+    WHERE oi.order_id = $order_id
+    GROUP BY oi.product_id, oi.color, oi.size, oi.price, p.name, p.image";
+$items_list_res = mysqli_query($conn, $items_list_q);
+if ($items_list_res) {
+    while ($item_row = mysqli_fetch_assoc($items_list_res)) {
+        $qty = (int)($item_row['quantity'] ?? 0);
+        $unit_price = (float)($item_row['price'] ?? 0);
+        $line_total = $qty * $unit_price;
+        $subtotal += $line_total;
+        $item_row['quantity'] = $qty;
+        $item_row['price'] = $unit_price;
+        $item_row['line_total'] = $line_total;
+        $order_items[] = $item_row;
+    }
+}
 
 $total_amount = $order['total_amount'];
 $shipping_and_other = $total_amount - $subtotal;
@@ -93,6 +110,66 @@ require_once 'includes/header.php';
                     <span class="text-muted-custom">Status:</span>
                     <span class="badge bg-warning text-dark px-3 py-2" style="border-radius: 50px;"><?= htmlspecialchars($order['status'] ?? 'Pending') ?></span>
                 </div>
+            </div>
+
+            <div class="admin-card p-4 mb-4 shadow-sm" style="background: var(--bg2);">
+                <h4 class="admin-card-title mb-3">Ordered Products</h4>
+                <?php if (!empty($order_items)): ?>
+                <div class="table-responsive">
+                    <table class="table table-borderless align-middle mb-0" style="color: var(--text);">
+                        <thead style="border-bottom: 1px solid var(--border); font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.5px; color: var(--text3);">
+                            <tr>
+                                <th class="ps-0 py-2">Product</th>
+                                <th class="text-center py-2">Qty</th>
+                                <th class="text-end py-2">Price</th>
+                                <th class="text-end pe-0 py-2">Total</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <?php foreach ($order_items as $oi):
+                                $raw_img = !empty($oi['color_image']) ? $oi['color_image'] : ($oi['default_image'] ?? '');
+                                $img_src = function_exists('product_image_url') ? product_image_url($raw_img) : ($raw_img !== '' ? 'uploads/' . $raw_img : '');
+                                $disp_color = trim((string)($oi['color'] ?? ''));
+                                $disp_size = trim((string)($oi['size'] ?? ''));
+                                if ($disp_size === '' && $disp_color !== '') {
+                                    if (strpos($disp_color, ' / ') !== false) {
+                                        [$disp_color, $disp_size] = array_map('trim', explode(' / ', $disp_color, 2));
+                                    } elseif (strpos($disp_color, ' - ') !== false) {
+                                        [$disp_color, $disp_size] = array_map('trim', explode(' - ', $disp_color, 2));
+                                    }
+                                }
+                            ?>
+                            <tr style="border-bottom: 1px solid var(--border);">
+                                <td class="ps-0 py-2">
+                                    <div class="d-flex align-items-center gap-2">
+                                        <div style="width: 42px; height: 42px; flex-shrink: 0; border-radius: 8px; overflow: hidden; border: 1px solid var(--border); background: #fff; display: flex; align-items: center; justify-content: center;">
+                                            <?php if (!empty($img_src)): ?>
+                                                <img src="<?= htmlspecialchars($img_src, ENT_QUOTES, 'UTF-8') ?>" alt="<?= htmlspecialchars($oi['name'], ENT_QUOTES, 'UTF-8') ?>" style="width: 100%; height: 100%; object-fit: cover;">
+                                            <?php else: ?>
+                                                <i class="fas fa-box text-muted" style="font-size: 0.9rem;"></i>
+                                            <?php endif; ?>
+                                        </div>
+                                        <div class="min-w-0">
+                                            <div class="fw-semibold notranslate" style="font-size: 0.88rem; line-height: 1.25;"><?= htmlspecialchars($oi['name']) ?></div>
+                                            <?php if ($disp_color !== '' || $disp_size !== ''): ?>
+                                                <div class="text-muted-custom" style="font-size: 0.74rem;">
+                                                    <?= $disp_color !== '' ? htmlspecialchars($disp_color) : '' ?><?= ($disp_color !== '' && $disp_size !== '') ? ' · ' : '' ?><?= $disp_size !== '' ? htmlspecialchars($disp_size) : '' ?>
+                                                </div>
+                                            <?php endif; ?>
+                                        </div>
+                                    </div>
+                                </td>
+                                <td class="text-center py-2 fw-semibold" style="font-size: 0.86rem; white-space: nowrap;"><?= (int)$oi['quantity'] ?></td>
+                                <td class="text-end py-2 text-muted-custom" style="font-size: 0.84rem; white-space: nowrap;"><?= number_format($oi['price'], 0) ?> RWF</td>
+                                <td class="text-end pe-0 py-2 fw-bold" style="font-size: 0.88rem; white-space: nowrap;"><?= number_format($oi['line_total'], 0) ?> RWF</td>
+                            </tr>
+                            <?php endforeach; ?>
+                        </tbody>
+                    </table>
+                </div>
+                <?php else: ?>
+                    <p class="text-muted-custom small mb-0">No items found for this order.</p>
+                <?php endif; ?>
             </div>
 
             <div class="admin-card p-4 mb-4 shadow-sm" style="background: var(--bg2);">

@@ -9,6 +9,7 @@ import { SupportChatWidget } from '@/components/chat/SupportChatWidget';
 import { useLanguage } from '@/context/LanguageContext';
 import { Product, Category, StoreSettings } from '@/types';
 import { SEED_CATEGORIES, SEED_PRODUCTS, SEED_SETTINGS } from '@/lib/data/seed';
+import { getFestiveState } from '@/lib/festive';
 
 function uploadUrl(image: string) {
   return `/uploads/${image.replace(/^\/?uploads\//i, '').replace(/^\/+/, '')}`;
@@ -38,8 +39,13 @@ export default function HomePage() {
   const [loadedCategories, setLoadedCategories] = useState<Record<number, boolean>>({});
   const [loadMoreError, setLoadMoreError] = useState(false);
   const [settings, setSettings] = useState<StoreSettings | null>(SEED_SETTINGS);
+  const [nowMs, setNowMs] = useState(() => Date.now());
   const [navigationError, setNavigationError] = useState('');
+  const [canScrollPrev, setCanScrollPrev] = useState(false);
+  const [canScrollNext, setCanScrollNext] = useState(true);
   const categoriesTrack = useRef<HTMLDivElement>(null);
+  const sentinelRef = useRef<HTMLDivElement>(null);
+  const isLoadingRef = useRef(false);
 
   const LIMIT = 10;
 
@@ -56,7 +62,7 @@ export default function HomePage() {
       fetch('/api/categories').then(readJson).catch(() => null),
       fetch('/api/products?limit=15&sort=newest&availableOnly=true').then(readJson).catch(() => null),
       fetch(`/api/products?limit=${LIMIT}&offset=0&sort=id_asc&availableOnly=true`).then(readJson).catch(() => null),
-      fetch('/api/admin/settings').then(readJson).catch(() => null)
+      fetch('/api/settings', { cache: 'no-store' }).then(readJson).catch(() => null)
     ]).then(([catData, newData, allData, setData]) => {
       if (!isMounted) return;
 
@@ -78,13 +84,27 @@ export default function HomePage() {
       }
     });
 
+    const onSettingsUpdated = () => {
+      fetch('/api/settings', { cache: 'no-store' })
+        .then(readJson)
+        .then(d => {
+          if (isMounted && d?.status === 'success' && d.settings) setSettings(d.settings);
+        })
+        .catch(() => null);
+    };
+    window.addEventListener('zora:settings-updated', onSettingsUpdated);
+    const tick = window.setInterval(() => setNowMs(Date.now()), 30000);
+
     return () => {
       isMounted = false;
+      window.removeEventListener('zora:settings-updated', onSettingsUpdated);
+      window.clearInterval(tick);
     };
   }, []);
 
   const handleLoadMore = async () => {
-    if (loadingMore) return;
+    if (isLoadingRef.current || loadingMore || allProducts.length >= totalProducts) return;
+    isLoadingRef.current = true;
     setLoadingMore(true);
     setLoadMoreError(false);
     try {
@@ -94,17 +114,65 @@ export default function HomePage() {
       if (data?.status !== 'success' || !Array.isArray(data.products)) {
         throw new Error(data?.message || 'Unable to load more products.');
       }
-      setAllProducts(prev => [...prev, ...data.products]);
-      setOffset(prev => prev + data.products.length);
+      if (data.products.length === 0) {
+        setTotalProducts(allProducts.length);
+      } else {
+        setAllProducts(prev => [...prev, ...data.products]);
+        setOffset(prev => prev + data.products.length);
+        if (typeof data.total === 'number') setTotalProducts(data.total);
+      }
     } catch (error) {
       console.error('Failed to load more products:', error);
       setLoadMoreError(true);
     } finally {
+      isLoadingRef.current = false;
       setLoadingMore(false);
     }
   };
 
   const hasMore = allProducts.length < totalProducts;
+
+  const updateCatArrows = () => {
+    const el = categoriesTrack.current;
+    if (!el) return;
+    setCanScrollPrev(el.scrollLeft > 4);
+    setCanScrollNext(el.scrollLeft + el.clientWidth < el.scrollWidth - 4);
+  };
+
+  const scrollCategories = (dir: number) => {
+    const el = categoriesTrack.current;
+    if (!el) return;
+    const step = Math.max(240, Math.round(el.clientWidth * 0.72));
+    el.scrollBy({ left: dir * step, behavior: 'smooth' });
+  };
+
+  useEffect(() => {
+    updateCatArrows();
+    const el = categoriesTrack.current;
+    if (!el) return;
+    el.addEventListener('scroll', updateCatArrows, { passive: true });
+    window.addEventListener('resize', updateCatArrows);
+    return () => {
+      el.removeEventListener('scroll', updateCatArrows);
+      window.removeEventListener('resize', updateCatArrows);
+    };
+  }, [categories]);
+
+  useEffect(() => {
+    if (!hasMore || loadMoreError) return;
+    const sentinel = sentinelRef.current;
+    if (!sentinel || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver(
+      entries => {
+        if (entries.some(e => e.isIntersecting)) {
+          void handleLoadMore();
+        }
+      },
+      { rootMargin: '450px 0px' }
+    );
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [hasMore, offset, loadMoreError]);
 
   const heroCategories = categories.length >= 4 
     ? categories.slice(0, 4) 
@@ -124,34 +192,54 @@ export default function HomePage() {
         </div>
       )}
       {/* ===== HERO SECTION (MATCHING LEGACY-PHP-NEW) ===== */}
+      {(() => {
+        const heroFestive = getFestiveState(settings, nowMs);
+        return (
       <div className="container home-hero-container my-1 my-md-2">
         <section
-          className={`hero shadow-sm${
-            settings?.hero_holiday_enabled === '1' || settings?.hero_holiday_enabled === 'true'
-              ? ` hero-holiday hero-holiday-${settings?.footer_holiday_style || 'christmas'}`
-              : ''
-          }`}
+          className={`hero shadow-sm${heroFestive.heroOn ? ` hero-holiday hero-holiday-${heroFestive.style}` : ''}`}
         >
           <div className="hero-grid-lines"></div>
-          {(settings?.hero_holiday_enabled === '1' || settings?.hero_holiday_enabled === 'true') && (
-            <div className="hero-holiday-fx" aria-hidden="true">
-              {[8, 22, 37, 54, 68, 81, 92].map((left, i) => (
-                <span
-                  key={left}
-                  className="footer-flake"
-                  style={{
-                    left: `${left}%`,
-                    ['--flake-dur' as any]: `${9 + (i % 4) * 1.4}s`,
-                    ['--flake-delay' as any]: `-${i * 1.3}s`,
-                    ['--flake-size' as any]: `${11 + (i % 3) * 2}px`,
-                    ['--flake-op' as any]: 0.38,
-                    ['--flake-sway' as any]: `${i % 2 === 0 ? 12 : -12}px`,
-                  }}
-                >
-                  {settings?.footer_holiday_style === 'new_year' ? '✦' : '❄'}
-                </span>
-              ))}
-            </div>
+          {heroFestive.heroOn && (
+            <>
+              <div className="hero-holiday-lights" aria-hidden="true">
+                {Array.from({ length: 18 }).map((_, hli) => (
+                  <span
+                    key={hli}
+                    className={`footer-light-bulb bulb-${hli % 4}`}
+                    style={{ ['--bulb-delay' as any]: `${((hli % 6) * 0.35).toFixed(2)}s` }}
+                  />
+                ))}
+              </div>
+              <div className="hero-holiday-fx" aria-hidden="true">
+                {[
+                  { left: 6, dur: 8.5, delay: 0.2, size: 13, op: 0.55, sway: 14 },
+                  { left: 15, dur: 10.2, delay: 2.1, size: 10, op: 0.42, sway: -12 },
+                  { left: 25, dur: 9.0, delay: 3.6, size: 14, op: 0.5, sway: 16 },
+                  { left: 36, dur: 11.4, delay: 1.1, size: 11, op: 0.38, sway: -14 },
+                  { left: 48, dur: 8.8, delay: 2.9, size: 15, op: 0.48, sway: 12 },
+                  { left: 59, dur: 10.6, delay: 0.7, size: 10, op: 0.4, sway: -15 },
+                  { left: 70, dur: 9.4, delay: 4.2, size: 14, op: 0.52, sway: 14 },
+                  { left: 81, dur: 11.0, delay: 1.8, size: 11, op: 0.4, sway: -10 },
+                  { left: 91, dur: 8.9, delay: 3.1, size: 13, op: 0.5, sway: 12 },
+                ].map(hf => (
+                  <span
+                    key={hf.left}
+                    className="hero-flake"
+                    style={{
+                      left: `${hf.left}%`,
+                      ['--flake-dur' as any]: `${hf.dur}s`,
+                      ['--flake-delay' as any]: `-${hf.delay}s`,
+                      ['--flake-size' as any]: `${hf.size}px`,
+                      ['--flake-op' as any]: hf.op,
+                      ['--flake-sway' as any]: `${hf.sway}px`,
+                    }}
+                  >
+                    {heroFestive.style === 'new_year' ? '✦' : '❄'}
+                  </span>
+                ))}
+              </div>
+            </>
           )}
           <div className="container-fluid px-4 px-md-5 py-3">
             <div className="row align-items-center justify-content-between g-3">
@@ -222,50 +310,10 @@ export default function HomePage() {
           </div>
         </section>
       </div>
+        );
+      })()}
 
-      {/* ===== TRUST BADGES / PERKS (MATCHING LEGACY-PHP-NEW) ===== */}
-      <section className="py-3 zora-trust-section" style={{ background: 'var(--bg)' }}>
-        <div className="container px-1 px-md-2">
-          <div className="row g-2 g-md-3">
-            {[
-              {
-                icon: settings?.trust_badge_1_icon || 'fas fa-shipping-fast',
-                title: lang === 'rw' ? (settings?.trust_badge_1_title_rw || settings?.perk_delivery_rw || 'Kugeza ku muryango vuba') : (settings?.trust_badge_1_title || settings?.perk_delivery_en || 'Fast Delivery'),
-                subtitle: lang === 'rw' ? (settings?.trust_badge_1_subtitle_rw || 'Muri Kigali no mu Rwanda') : (settings?.trust_badge_1_subtitle || 'Across Kigali & Rwanda'),
-              },
-              {
-                icon: settings?.trust_badge_2_icon || 'fas fa-shield-alt',
-                title: lang === 'rw' ? (settings?.trust_badge_2_title_rw || settings?.perk_quality_rw || 'Ibicuruzwa byizewe') : (settings?.trust_badge_2_title || settings?.perk_quality_en || 'Quality Assured'),
-                subtitle: lang === 'rw' ? (settings?.trust_badge_2_subtitle_rw || '100% umwimerere') : (settings?.trust_badge_2_subtitle || '100% checked items'),
-              },
-              {
-                icon: settings?.trust_badge_3_icon || 'fas fa-undo-alt',
-                title: lang === 'rw' ? (settings?.trust_badge_3_title_rw || settings?.perk_return_rw || 'Kugarura byoroshye') : (settings?.trust_badge_3_title || settings?.perk_return_en || 'Easy Returns'),
-                subtitle: lang === 'rw' ? (settings?.trust_badge_3_subtitle_rw || 'Mu buryo bworoshye') : (settings?.trust_badge_3_subtitle || 'Hassle-free returns'),
-              },
-              {
-                icon: settings?.trust_badge_4_icon || 'fas fa-lock',
-                title: lang === 'rw' ? (settings?.trust_badge_4_title_rw || settings?.perk_payment_rw || 'Kwishyura neza') : (settings?.trust_badge_4_title || settings?.perk_payment_en || 'Secure Payment'),
-                subtitle: lang === 'rw' ? (settings?.trust_badge_4_subtitle_rw || 'MoMo, Airtel & Cash') : (settings?.trust_badge_4_subtitle || 'MoMo, Airtel & Cash'),
-              },
-            ].map((badge, idx) => (
-              <div key={idx} className="col-6 col-md-3">
-                <div className="zora-trust-card h-100">
-                  <div className="zora-trust-icon">
-                    <i className={badge.icon} aria-hidden="true"></i>
-                  </div>
-                  <div className="min-w-0">
-                    <div className="fw-bold small text-truncate" style={{ color: 'var(--text)' }}>{badge.title}</div>
-                    <div className="text-muted text-truncate" style={{ fontSize: '0.72rem' }}>{badge.subtitle}</div>
-                  </div>
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      </section>
-
-      {/* ===== NEW ARRIVALS ===== */}
+      {/* ===== NEW ARRIVALS (directly after Hero, matching legacy-php-new/index.php) ===== */}
       <section className="py-5 home-arrivals" style={{ background: 'var(--bg2)' }}>
         <div className="container px-1 px-md-2">
           <div className="d-flex justify-content-between align-items-end mb-4 flex-wrap gap-2">
@@ -276,7 +324,7 @@ export default function HomePage() {
           </div>
           <div className="row g-3" aria-label="New arrivals">
             {newArrivals.map(p => (
-              <div key={p.id} className="col-6 col-sm-4 col-md-3 col-xl-custom-5">
+              <div key={p.id} className="col-5th">
                 <ProductCard
                   product={p}
                   storeOrderStatus={settings?.store_order_status}
@@ -299,6 +347,14 @@ export default function HomePage() {
             <div className="divider mx-auto mt-3"></div>
           </div>
           <div className="categories-carousel-wrapper position-relative">
+            <button
+              type="button"
+              className={`cat-scroll-arrow cat-scroll-prev d-none d-md-flex${!canScrollPrev ? ' disabled' : ''}`}
+              aria-label="Scroll left"
+              onClick={() => scrollCategories(-1)}
+            >
+              <i className="fas fa-chevron-left"></i>
+            </button>
             <div className="categories-scroll-container mt-2" ref={categoriesTrack} aria-label="Shop by category">
             {categoriesLoading ? (
               <div className="w-100 d-flex justify-content-center align-items-center py-5" aria-label="Loading categories">
@@ -339,6 +395,14 @@ export default function HomePage() {
               );
             })}
             </div>
+            <button
+              type="button"
+              className={`cat-scroll-arrow cat-scroll-next d-none d-md-flex${!canScrollNext ? ' disabled' : ''}`}
+              aria-label="Scroll right"
+              onClick={() => scrollCategories(1)}
+            >
+              <i className="fas fa-chevron-right"></i>
+            </button>
           </div>
         </div>
       </section>
@@ -353,7 +417,7 @@ export default function HomePage() {
           </div>
           <div className="row g-3" id="allProductsGrid">
             {allProducts.map(p => (
-              <div key={p.id} className="col-6 col-sm-4 col-md-3 col-xl-custom-5">
+              <div key={p.id} className="col-5th">
                 <ProductCard
                   product={p}
                   storeOrderStatus={settings?.store_order_status}
@@ -362,33 +426,26 @@ export default function HomePage() {
               </div>
             ))}
           </div>
-          {allProducts.length > 0 && (
-            <div className="text-center mt-5" id="loadMoreWrap">
-              {loadMoreError && (
-                <p className="text-danger mb-3" role="alert">
-                  Could not load more products. Please try again.
-                </p>
+          {hasMore && (
+            <div ref={sentinelRef} className="text-center py-4" aria-live="polite">
+              {loadingMore && (
+                <div className="d-inline-flex align-items-center justify-content-center gap-2 text-muted small">
+                  <span className="spinner-border spinner-border-sm text-primary" role="status" aria-hidden="true"></span>
+                  <span>Loading more products...</span>
+                </div>
               )}
-              <button
-                type="button"
-                id="loadMoreProductsBtn"
-                onClick={handleLoadMore}
-                disabled={loadingMore || !hasMore}
-                className="btn-hero text-decoration-none px-5 py-3 border-0"
-                style={{
-                  cursor: loadingMore || !hasMore ? 'default' : 'pointer',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  gap: '8px',
-                  opacity: hasMore ? 1 : 0.6
-                }}
-              >
-                <span className="btn-text">
-                  {loadingMore ? 'Loading...' : loadMoreError ? 'Try Again' : hasMore ? t('load_more_products') : 'No More Products'}
-                </span>
-                {loadingMore && <span className="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span>}
-              </button>
+              {loadMoreError && (
+                <div className="mt-2">
+                  <p className="text-danger small mb-2" role="alert">Could not load more products.</p>
+                  <button
+                    type="button"
+                    onClick={handleLoadMore}
+                    className="btn-hero text-decoration-none px-4 py-2 border-0"
+                  >
+                    Try Again
+                  </button>
+                </div>
+              )}
             </div>
           )}
         </div>

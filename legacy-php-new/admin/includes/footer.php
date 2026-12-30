@@ -389,23 +389,86 @@ function submitBulkAction(actionName, confirmMsg, formAction = 'actions.php') {
         if (!select || select.multiple || select.classList.contains('admin-custom-native') || select.closest('.admin-custom-select') || select.closest('.product-custom-select')) return;
         const wrapper = document.createElement('div');
         wrapper.className = 'admin-custom-select';
+        wrapper.dataset.zoraSelectOwner = 'select-' + Math.random().toString(36).slice(2);
         select.parentNode.insertBefore(wrapper, select);
         wrapper.appendChild(select);
         select.classList.add('admin-custom-native');
         const button = document.createElement('button');
         button.type = 'button'; button.className = 'admin-custom-select-button';
         const menu = document.createElement('div'); menu.className = 'admin-custom-select-menu';
+        menu.dataset.zoraSelectOwner = wrapper.dataset.zoraSelectOwner;
         wrapper.append(button, menu);
+
+        const closeMenu = function () {
+            wrapper.classList.remove('is-open');
+            menu.style.display = '';
+            menu.style.position = '';
+            menu.style.left = '';
+            menu.style.top = '';
+            menu.style.bottom = '';
+            menu.style.right = '';
+            menu.style.width = '';
+            menu.style.maxHeight = '';
+            if (menu.parentNode === document.body) wrapper.appendChild(menu);
+        };
+        const positionMenu = function () {
+            const rect = button.getBoundingClientRect();
+            if (!rect) return;
+            document.body.appendChild(menu);
+            menu.style.display = 'block';
+            menu.style.position = 'fixed';
+            menu.style.left = '0';
+            menu.style.top = '0';
+            menu.style.bottom = 'auto';
+            menu.style.right = 'auto';
+            menu.style.width = rect.width + 'px';
+            menu.style.maxHeight = '260px';
+
+            const estimatedHeight = Math.min(menu.scrollHeight || 260, 260);
+            const viewportWidth = window.innerWidth;
+            let left = rect.left;
+            if (left + rect.width > viewportWidth - 8) left = viewportWidth - rect.width - 8;
+            if (left < 8) left = 8;
+
+            let top = rect.top - estimatedHeight - 5;
+            if (top < 8) top = rect.bottom + 5;
+            if (top + estimatedHeight > window.innerHeight - 8) {
+                top = Math.max(8, window.innerHeight - estimatedHeight - 8);
+            }
+            menu.style.left = left + 'px';
+            menu.style.top = top + 'px';
+            menu.style.zIndex = '100000';
+        };
         const sync = function () {
             button.textContent = select.options[select.selectedIndex]?.textContent.trim() || 'Select an option';
             menu.querySelectorAll('.admin-custom-select-option').forEach(item => item.classList.toggle('is-selected', item.dataset.value === select.value));
         };
         Array.from(select.options).forEach(option => {
             const item = document.createElement('button'); item.type = 'button'; item.className = 'admin-custom-select-option'; item.dataset.value = option.value; item.textContent = option.textContent.trim();
-            item.addEventListener('click', function () { select.value = option.value; select.dispatchEvent(new Event('change', { bubbles: true })); sync(); wrapper.classList.remove('is-open'); });
+            item.addEventListener('click', function () { select.value = option.value; select.dispatchEvent(new Event('change', { bubbles: true })); sync(); closeMenu(); });
             menu.appendChild(item);
         });
-        button.addEventListener('click', function () { document.querySelectorAll('.admin-custom-select.is-open').forEach(item => { if (item !== wrapper) item.classList.remove('is-open'); }); wrapper.classList.toggle('is-open'); });
+        button.addEventListener('click', function () {
+            document.querySelectorAll('.admin-custom-select.is-open').forEach(function (item) {
+                if (item !== wrapper) item.classList.remove('is-open');
+            });
+            document.querySelectorAll('body > .admin-custom-select-menu').forEach(function (openMenu) {
+                if (openMenu === menu) return;
+                const owner = openMenu.dataset.zoraSelectOwner;
+                const openWrapper = owner ? document.querySelector('[data-zora-select-owner="' + owner + '"]') : null;
+                openMenu.style.display = '';
+                openMenu.style.position = '';
+                openMenu.style.left = '';
+                openMenu.style.top = '';
+                openMenu.style.bottom = '';
+                openMenu.style.right = '';
+                openMenu.style.width = '';
+                openMenu.style.maxHeight = '';
+                if (openWrapper) openWrapper.appendChild(openMenu);
+            });
+            if (wrapper.classList.toggle('is-open')) positionMenu();
+            else closeMenu();
+        });
         select.addEventListener('change', sync); sync();
     }
     document.querySelectorAll('.admin-main select').forEach(enhanceSelect);
@@ -413,7 +476,23 @@ function submitBulkAction(actionName, confirmMsg, formAction = 'actions.php') {
         mutations.forEach(function (mutation) { mutation.addedNodes.forEach(function (node) { if (node.nodeType === 1) { if (node.matches && node.matches('select')) enhanceSelect(node); node.querySelectorAll?.('select').forEach(enhanceSelect); } }); });
     });
     selectObserver.observe(document.querySelector('.admin-main') || document.body, { childList: true, subtree: true });
-    document.addEventListener('click', function (event) { if (!event.target.closest('.admin-custom-select')) document.querySelectorAll('.admin-custom-select.is-open').forEach(item => item.classList.remove('is-open')); });
+    document.addEventListener('click', function (event) {
+        if (event.target.closest('.admin-custom-select')) return;
+        document.querySelectorAll('.admin-custom-select.is-open').forEach(function (item) { item.classList.remove('is-open'); });
+        document.querySelectorAll('body > .admin-custom-select-menu').forEach(function (menu) {
+            const owner = menu.dataset.zoraSelectOwner;
+            const wrapper = owner ? document.querySelector('[data-zora-select-owner="' + owner + '"]') : null;
+            menu.style.display = '';
+            menu.style.position = '';
+            menu.style.left = '';
+            menu.style.top = '';
+            menu.style.bottom = '';
+            menu.style.right = '';
+            menu.style.width = '';
+            menu.style.maxHeight = '';
+            if (wrapper) wrapper.appendChild(menu);
+        });
+    });
 })();
 </script>
 <script>

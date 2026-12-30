@@ -108,6 +108,86 @@ function build_branded_email_template($title, $greeting, $body_html, $cta_text =
 </html>";
 }
 
+function zora_build_order_email_items_rows($conn, $order_id, &$embeddedImages = []) {
+    $order_id = (int)$order_id;
+    if (!$conn || $order_id <= 0) {
+        return '';
+    }
+    if (!is_array($embeddedImages)) {
+        $embeddedImages = [];
+    }
+
+    $q = "SELECT oi.product_id, COALESCE(p.name, CONCAT('Product #', oi.product_id)) AS name, p.image AS default_image, oi.color, oi.size, SUM(oi.quantity) AS quantity, oi.price,
+          (SELECT image_path FROM product_images WHERE product_id = oi.product_id AND color_name = oi.color COLLATE utf8mb4_unicode_ci LIMIT 1) AS color_image
+          FROM order_items oi
+          LEFT JOIN products p ON oi.product_id = p.id
+          WHERE oi.order_id = $order_id
+          GROUP BY oi.product_id, oi.color, oi.size, oi.price, p.name, p.image";
+    $res = mysqli_query($conn, $q);
+    if (!$res || mysqli_num_rows($res) === 0) {
+        return '';
+    }
+
+    $rows_html = '';
+    while ($oi = mysqli_fetch_assoc($res)) {
+        $qty = (int)($oi['quantity'] ?? 0);
+        $unit_price = (float)($oi['price'] ?? 0);
+        $line_total = $qty * $unit_price;
+        $name = (string)($oi['name'] ?? 'Product');
+
+        $disp_color = trim((string)($oi['color'] ?? ''));
+        $disp_size = trim((string)($oi['size'] ?? ''));
+        if ($disp_size === '' && $disp_color !== '') {
+            if (strpos($disp_color, ' / ') !== false) {
+                [$disp_color, $disp_size] = array_map('trim', explode(' / ', $disp_color, 2));
+            } elseif (strpos($disp_color, ' - ') !== false) {
+                [$disp_color, $disp_size] = array_map('trim', explode(' - ', $disp_color, 2));
+            }
+        }
+        $details = [];
+        if ($disp_color !== '') $details[] = 'Color: ' . htmlspecialchars($disp_color, ENT_QUOTES, 'UTF-8');
+        if ($disp_size !== '') $details[] = 'Size: ' . htmlspecialchars($disp_size, ENT_QUOTES, 'UTF-8');
+        $detail_str = !empty($details) ? "<br><small style='color:#64748b; font-size: 12px;'>" . implode(' &bull; ', $details) . "</small>" : '';
+
+        $raw_img = !empty($oi['color_image']) ? (string)$oi['color_image'] : (string)($oi['default_image'] ?? '');
+        $img_src_attr = '';
+        if ($raw_img !== '') {
+            if (preg_match('#^https?://#i', $raw_img)) {
+                $img_src_attr = $raw_img;
+            } else {
+                $rel_path = function_exists('product_image_url') ? product_image_url($raw_img) : ('uploads/' . ltrim($raw_img, '/'));
+                $abs_path = realpath(__DIR__ . '/../' . ltrim($rel_path, '/'));
+                if ($abs_path && file_exists($abs_path)) {
+                    $cid = 'order_prod_' . substr(md5($abs_path), 0, 12);
+                    $embeddedImages[$cid] = $abs_path;
+                    $img_src_attr = 'cid:' . $cid;
+                }
+            }
+        }
+
+        if ($img_src_attr !== '') {
+            $thumb_html = "<img src='" . htmlspecialchars($img_src_attr, ENT_QUOTES, 'UTF-8') . "' alt='" . htmlspecialchars($name, ENT_QUOTES, 'UTF-8') . "' width='48' height='48' style='width: 48px; height: 48px; object-fit: cover; border-radius: 8px; display: block; border: 1px solid #e2e8f0; background: #ffffff;'>";
+        } else {
+            $thumb_html = "<div style='width: 48px; height: 48px; border-radius: 8px; border: 1px solid #e2e8f0; background: #e2e8f0; color: #64748b; font-size: 11px; font-weight: 700; line-height: 48px; text-align: center;'>IMG</div>";
+        }
+
+        $rows_html .= "<tr>
+            <td width='58' style='padding: 10px 10px 10px 0; border-bottom: 1px solid #f1f5f9; vertical-align: middle; width: 58px;'>
+                {$thumb_html}
+            </td>
+            <td style='padding: 10px 8px 10px 0; border-bottom: 1px solid #f1f5f9; color: #1e293b; vertical-align: middle;'>
+                <strong>" . htmlspecialchars($name, ENT_QUOTES, 'UTF-8') . "</strong>" . $detail_str . "<br>
+                <span style='color: #64748b; font-size: 12px;'>Qty: " . $qty . " &times; " . number_format($unit_price, 0) . " RWF</span>
+            </td>
+            <td style='padding: 10px 0; border-bottom: 1px solid #f1f5f9; text-align: right; font-weight: 600; color: #0f172a; vertical-align: middle; white-space: nowrap;'>
+                " . number_format($line_total, 0) . " RWF
+            </td>
+        </tr>";
+    }
+
+    return $rows_html;
+}
+
 function sendMail($to, $toName, $subject, $htmlBody, $embeddedImages = []) {
     if (!class_exists('PHPMailer\PHPMailer\PHPMailer')) {
         error_log("PHPMailer is not installed. Run composer require phpmailer/phpmailer");

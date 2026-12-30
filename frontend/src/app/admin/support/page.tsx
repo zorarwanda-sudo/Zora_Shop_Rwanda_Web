@@ -3,6 +3,7 @@
 import React, { useEffect, useState } from 'react';
 import Swal from 'sweetalert2';
 import { ActionMenu } from '@/components/admin/ActionMenu';
+import { AdminPagination, usePagination } from '@/components/admin/AdminPagination';
 
 interface Ticket {
   id: number;
@@ -116,6 +117,7 @@ export default function AdminSupportPage() {
     return 'bg-success';
   };
 
+  const supportPager = usePagination(tickets, 12);
   const toggleAll = (checked: boolean) => setSelectedIds(checked ? tickets.map(t => t.id) : []);
   const toggleOne = (id: number) => setSelectedIds(prev => (prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]));
 
@@ -167,12 +169,12 @@ export default function AdminSupportPage() {
                   </td>
                 </tr>
               ) : (
-                tickets.map((row, idx) => (
+                supportPager.paginatedItems.map((row, idx) => (
                   <tr key={row.id}>
                     <td>
                       <input type="checkbox" className="form-check-input" checked={selectedIds.includes(row.id)} onChange={() => toggleOne(row.id)} />
                     </td>
-                    <td className="text-muted fw-bold">{idx + 1}</td>
+                    <td className="text-muted fw-bold">{supportPager.startIndex + idx + 1}</td>
                     <td className="text-muted fw-bold">#TK-{String(row.id).padStart(4, '0')}</td>
                     <td>
                       <div className="fw-bold" style={{ color: 'var(--text)' }}>{row.customer_name}</div>
@@ -203,6 +205,13 @@ export default function AdminSupportPage() {
             </tbody>
           </table>
         </div>
+        <AdminPagination
+          page={supportPager.page}
+          pageSize={supportPager.pageSize}
+          totalItems={supportPager.totalItems}
+          onPageChange={supportPager.setPage}
+          onPageSizeChange={supportPager.setPageSize}
+        />
       </div>
 
       {activeTicket && (

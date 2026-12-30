@@ -6,6 +6,7 @@ import { usePathname, useRouter } from 'next/navigation';
 import { useAuth } from '@/context/AuthContext';
 import { useTheme } from '@/context/ThemeContext';
 import Swal from 'sweetalert2';
+import { getFestiveState, SantaHat } from '@/lib/festive';
 
 interface NavEntry {
   section?: string;
@@ -31,10 +32,10 @@ const PAGE_META: Array<{ match: (p: string) => boolean; title: string; icon: str
   { match: p => p.startsWith('/admin/riders'), title: 'Delivery Riders Fleet', icon: 'fas fa-motorcycle' },
   { match: p => p.startsWith('/admin/inventory'), title: 'Inventory Management', icon: 'fas fa-warehouse' },
   { match: p => p.startsWith('/admin/settings'), title: 'Security & Settings', icon: 'fas fa-cog' },
-  { match: p => p.startsWith('/admin/delivery-methods'), title: 'Delivery Methods', icon: 'fas fa-truck' },
   { match: p => p.startsWith('/admin/payments'), title: 'Payments Overview', icon: 'fas fa-credit-card' },
   { match: p => p.startsWith('/admin/shipping'), title: 'Shipping Configuration', icon: 'fas fa-shipping-fast' },
   { match: p => p.startsWith('/admin/discounts'), title: 'Discounts & Coupons', icon: 'fas fa-ticket-alt' },
+  { match: p => p.startsWith('/admin/promotions'), title: 'Promotions', icon: 'fas fa-bullhorn' },
   { match: p => p.startsWith('/admin/support'), title: 'Support Tickets', icon: 'fas fa-headset' },
   { match: p => p.startsWith('/admin/content'), title: 'Website Content', icon: 'fas fa-file-alt' },
   { match: p => p.startsWith('/admin/roles'), title: 'Roles & Permissions', icon: 'fas fa-user-shield' },
@@ -60,6 +61,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
   const [unreadNotifs, setUnreadNotifs] = useState(0);
   const [recentNotifs, setRecentNotifs] = useState<any[]>([]);
   const [notifsOpen, setNotifsOpen] = useState(false);
+  const [hatOn, setHatOn] = useState(false);
   const notifRef = useRef<HTMLDivElement>(null);
 
   const dataEntryAllowedPaths = ['/admin/products', '/admin/products/add', '/admin/products/colors', '/admin/categories'];
@@ -81,6 +83,20 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
   useEffect(() => {
     setMobileOpen(false);
     setNotifsOpen(false);
+  }, [pathname]);
+
+  useEffect(() => {
+    const syncHat = () => {
+      fetch('/api/settings', { cache: 'no-store' })
+        .then(r => r.json())
+        .then(d => {
+          setHatOn(getFestiveState(d?.settings).hatOn);
+        })
+        .catch(() => {});
+    };
+    syncHat();
+    window.addEventListener('zora:settings-updated', syncHat);
+    return () => window.removeEventListener('zora:settings-updated', syncHat);
   }, [pathname]);
 
   useEffect(() => {
@@ -200,7 +216,6 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
 
     { section: 'Catalog' },
     { name: 'Products', path: '/admin/products', icon: 'fas fa-box' },
-    { name: 'Delivery Methods', path: '/admin/delivery-methods', icon: 'fas fa-truck', hideForDataEntry: true },
     { name: 'Categories', path: '/admin/categories', icon: 'fas fa-tags' },
     { name: 'Inventory', path: '/admin/inventory', icon: 'fas fa-warehouse', hideForDataEntry: true },
 
@@ -209,6 +224,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
     { name: 'Trash', path: '/admin/trash', icon: 'fas fa-trash-alt', badge: trashCount, badgeClass: 'bg-secondary', hideForDataEntry: true },
     { name: 'Payments', path: '/admin/payments', icon: 'fas fa-credit-card', hideForDataEntry: true },
     { name: 'Discounts & Coupons', path: '/admin/discounts', icon: 'fas fa-ticket-alt', hideForDataEntry: true },
+    { name: 'Promotions', path: '/admin/promotions', icon: 'fas fa-bullhorn', hideForDataEntry: true },
     { name: 'Shipping', path: '/admin/shipping', icon: 'fas fa-truck', hideForDataEntry: true },
 
     { section: 'Users & Employees', hideForDataEntry: true },
@@ -238,7 +254,8 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
     <div className="admin-layout">
       {/* MOBILE HEADER matching legacy-php-new/admin/includes/header.php */}
       <div className="admin-mobile-header">
-        <Link href="/admin" className="text-decoration-none d-flex align-items-center">
+        <Link href="/admin" className="text-decoration-none position-relative d-inline-flex align-items-center">
+          {hatOn && <SantaHat size="sm" />}
           <img src="/uploads/logo.png" alt="ZORA" style={{ height: '30px', width: 'auto', objectFit: 'contain' }} />
         </Link>
         <div className="d-flex align-items-center gap-2">
@@ -284,7 +301,8 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
       {/* SIDEBAR matching legacy-php-new/admin/includes/header.php */}
       <aside className={`admin-sidebar ${collapsed ? 'collapsed' : ''} ${mobileOpen ? 'mobile-open' : ''}`}>
         <div className="sidebar-logo-container admin-sidebar-header d-flex justify-content-between align-items-center">
-          <Link href="/" className="text-decoration-none d-flex align-items-center">
+          <Link href="/" className="text-decoration-none position-relative d-inline-flex align-items-center">
+            {hatOn && !collapsed && <SantaHat size="sm" />}
             <img src="/uploads/logo.png" alt="ZORA" className="sidebar-logo-img" />
           </Link>
           <button
@@ -341,7 +359,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
             <i className="fas fa-store"></i> <span>View Storefront</span>
           </Link>
           <button type="button" onClick={handleLogout} className="admin-sidebar-logout-btn" title="Logout">
-            <i className="fas fa-sign-out-alt"></i> <span>Logout</span>
+            <span>Logout</span>
           </button>
         </div>
       </aside>
@@ -466,12 +484,6 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
         <main className="admin-content">
           {children}
         </main>
-        <footer
-          className="text-center small text-muted py-3 mt-4 border-top"
-          style={{ borderColor: 'var(--border)', fontSize: '0.76rem' }}
-        >
-          © 2026 Zora Shop Rwanda. All rights reserved.
-        </footer>
       </div>
     </div>
   );

@@ -234,13 +234,17 @@ $hero_flake_glyph = ($hero_holiday_style === 'new_year') ? '✦' : '❄';
       while ($p = mysqli_fetch_assoc($prods)): 
         $initial_count++;
         echo render_product_card($p);
-      endwhile; ?>
+      endwhile;
+      $total_prods_q = mysqli_query($conn, "SELECT COUNT(*) as total FROM products p WHERE " . public_available_stock_sql() . " AND p.status = 'active'");
+      $total_prods_count = ($total_prods_q && ($total_prods_row = mysqli_fetch_assoc($total_prods_q))) ? (int)$total_prods_row['total'] : $initial_count;
+      $has_more_initial = $initial_count < $total_prods_count;
+      ?>
     </div>
-    <div class="text-center mt-5">
-        <button id="loadMoreBtn" onclick="loadMoreProducts()" class="btn-hero border-0 px-5 py-3" style="cursor: pointer;">
-            <span id="loadMoreText"><?= __('load_more_products') ?></span>
-            <span id="loadMoreSpinner" class="spinner-border spinner-border-sm ms-2 d-none" role="status"></span>
-        </button>
+    <div id="allProductsSentinel" class="text-center py-4<?= $has_more_initial ? '' : ' d-none' ?>" aria-live="polite">
+        <div id="allProductsLoader" class="d-none align-items-center justify-content-center gap-2 text-muted small">
+            <span class="spinner-border spinner-border-sm text-primary" role="status" aria-hidden="true"></span>
+            <span>Loading more products...</span>
+        </div>
     </div>
   </div>
 </section>
@@ -248,54 +252,115 @@ $hero_flake_glyph = ($hero_holiday_style === 'new_year') ? '✦' : '❄';
 <script>
 let productOffset = <?= $initial_count ?>;
 let isLoadingProducts = false;
+let hasMoreProducts = <?= $has_more_initial ? 'true' : 'false' ?>;
+let allProductsObserver = null;
+
+function isAllProductsSentinelNearViewport() {
+    const sentinel = document.getElementById('allProductsSentinel');
+    if (!sentinel || sentinel.classList.contains('d-none')) return false;
+    const rect = sentinel.getBoundingClientRect();
+    return rect.top <= (window.innerHeight || document.documentElement.clientHeight) + 450;
+}
+
+function stopAllProductsInfiniteScroll() {
+    hasMoreProducts = false;
+    const sentinel = document.getElementById('allProductsSentinel');
+    const loader = document.getElementById('allProductsLoader');
+    if (loader) {
+        loader.classList.add('d-none');
+        loader.classList.remove('d-flex');
+    }
+    if (sentinel) {
+        sentinel.classList.add('d-none');
+    }
+    if (allProductsObserver) {
+        allProductsObserver.disconnect();
+        allProductsObserver = null;
+    }
+    window.removeEventListener('scroll', onAllProductsScroll);
+}
 
 function loadMoreProducts() {
-    if (isLoadingProducts) return;
+    if (isLoadingProducts || !hasMoreProducts) return;
     isLoadingProducts = true;
-    
-    const btn = document.getElementById('loadMoreBtn');
-    const btnText = document.getElementById('loadMoreText');
-    const spinner = document.getElementById('loadMoreSpinner');
-    
-    btn.disabled = true;
-    spinner.classList.remove('d-none');
-    
+
+    const loader = document.getElementById('allProductsLoader');
+    if (loader) {
+        loader.classList.remove('d-none');
+        loader.classList.add('d-flex');
+    }
+
     fetch('api_products.php?offset=' + productOffset + '&limit=10')
         .then(response => response.json())
         .then(data => {
             isLoadingProducts = false;
-            btn.disabled = false;
-            spinner.classList.add('d-none');
-            
+            if (loader) {
+                loader.classList.add('d-none');
+                loader.classList.remove('d-flex');
+            }
+
             if (data.status === 'success' && data.count > 0) {
                 const grid = document.getElementById('all-products-grid');
-                grid.insertAdjacentHTML('beforeend', data.html);
-                productOffset = data.next_offset;
-                
-                if (typeof AOS !== 'undefined') {
-                    AOS.refresh();
+                if (grid) {
+                    grid.insertAdjacentHTML('beforeend', data.html);
                 }
-                
+                productOffset = data.next_offset;
+
+                if (typeof AOS !== 'undefined') {
+                    if (typeof AOS.refreshHard === 'function') {
+                        AOS.refreshHard();
+                    } else {
+                        AOS.refresh();
+                    }
+                }
+
                 if (!data.has_more) {
-                    btnText.innerText = 'No More Products';
-                    btn.disabled = true;
-                    btn.style.opacity = '0.6';
-                    btn.style.cursor = 'default';
+                    stopAllProductsInfiniteScroll();
+                } else if (isAllProductsSentinelNearViewport()) {
+                    loadMoreProducts();
                 }
             } else {
-                btnText.innerText = 'No More Products';
-                btn.disabled = true;
-                btn.style.opacity = '0.6';
-                btn.style.cursor = 'default';
+                stopAllProductsInfiniteScroll();
             }
         })
         .catch(err => {
             console.error('Error loading products:', err);
             isLoadingProducts = false;
-            btn.disabled = false;
-            spinner.classList.add('d-none');
+            if (loader) {
+                loader.classList.add('d-none');
+                loader.classList.remove('d-flex');
+            }
         });
 }
+
+function onAllProductsScroll() {
+    if (hasMoreProducts && !isLoadingProducts && isAllProductsSentinelNearViewport()) {
+        loadMoreProducts();
+    }
+}
+
+document.addEventListener('DOMContentLoaded', function() {
+    if (!hasMoreProducts) return;
+    const sentinel = document.getElementById('allProductsSentinel');
+    if (!sentinel) return;
+
+    if ('IntersectionObserver' in window) {
+        allProductsObserver = new IntersectionObserver(function(entries) {
+            for (let i = 0; i < entries.length; i++) {
+                if (entries[i].isIntersecting) {
+                    loadMoreProducts();
+                    break;
+                }
+            }
+        }, { rootMargin: '450px 0px' });
+        allProductsObserver.observe(sentinel);
+    }
+
+    window.addEventListener('scroll', onAllProductsScroll, { passive: true });
+    if (isAllProductsSentinelNearViewport()) {
+        loadMoreProducts();
+    }
+});
 </script>
 
 <?php require_once 'includes/footer.php'; ?>

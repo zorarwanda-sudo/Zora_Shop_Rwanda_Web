@@ -1,5 +1,6 @@
 import { Router, Request, Response } from 'express';
 import { getCoupons, validateCoupon, saveCoupon, deleteCoupon } from '../db/db';
+import { getSessionUser } from '../utils/sessions';
 
 const router = Router();
 
@@ -41,9 +42,31 @@ router.get('/', async (req: Request, res: Response) => {
   }
 });
 
+// POST /api/coupons/validate
+router.post('/validate', async (req: Request, res: Response) => {
+  try {
+    const code = String(req.body?.code || '').trim();
+    const subtotal = Number(req.body?.subtotal || 0);
+    if (!code) {
+      return res.status(400).json({ status: 'error', message: 'Coupon code is required.' });
+    }
+    const productSubtotals = req.body?.product_subtotals && typeof req.body.product_subtotals === 'object'
+      ? req.body.product_subtotals
+      : {};
+    const result = await validateCoupon(code, subtotal, productSubtotals);
+    return res.json(result);
+  } catch (err: any) {
+    return res.status(500).json({ status: 'error', message: err.message });
+  }
+});
+
 // POST /api/coupons
 router.post('/', async (req: Request, res: Response) => {
   try {
+    const user = await getSessionUser(req);
+    if (!user || !['admin', 'store_manager'].includes(user.role)) {
+      return res.status(user ? 403 : 401).json({ status: 'error', message: 'You are not allowed to manage coupons.' });
+    }
     const body = req.body;
     if (!body.code || body.discount_value === undefined) {
       return res.status(400).json({ status: 'error', message: 'Code and discount value required' });
@@ -55,9 +78,49 @@ router.post('/', async (req: Request, res: Response) => {
   }
 });
 
+// PUT /api/coupons/:id
+router.put('/:id', async (req: Request, res: Response) => {
+  try {
+    const user = await getSessionUser(req);
+    if (!user || !['admin', 'store_manager'].includes(user.role)) {
+      return res.status(user ? 403 : 401).json({ status: 'error', message: 'You are not allowed to manage coupons.' });
+    }
+    const id = Number(req.params.id);
+    if (!Number.isSafeInteger(id) || id <= 0) {
+      return res.status(400).json({ status: 'error', message: 'Invalid coupon ID.' });
+    }
+    const coupon = await saveCoupon({ ...req.body, id });
+    return res.json({ status: 'success', coupon });
+  } catch (err: any) {
+    return res.status(500).json({ status: 'error', message: err.message });
+  }
+});
+
+// DELETE /api/coupons/:id
+router.delete('/:id', async (req: Request, res: Response) => {
+  try {
+    const user = await getSessionUser(req);
+    if (!user || !['admin', 'store_manager'].includes(user.role)) {
+      return res.status(user ? 403 : 401).json({ status: 'error', message: 'You are not allowed to manage coupons.' });
+    }
+    const id = Number(req.params.id);
+    if (!Number.isSafeInteger(id) || id <= 0) {
+      return res.status(400).json({ status: 'error', message: 'Invalid coupon ID.' });
+    }
+    await deleteCoupon(id);
+    return res.json({ status: 'success', message: 'Coupon deleted' });
+  } catch (err: any) {
+    return res.status(500).json({ status: 'error', message: err.message });
+  }
+});
+
 // DELETE /api/coupons
 router.delete('/', async (req: Request, res: Response) => {
   try {
+    const user = await getSessionUser(req);
+    if (!user || !['admin', 'store_manager'].includes(user.role)) {
+      return res.status(user ? 403 : 401).json({ status: 'error', message: 'You are not allowed to manage coupons.' });
+    }
     const id = req.query.id as string | undefined;
     if (!id) {
       return res.status(400).json({ status: 'error', message: 'Coupon ID required' });

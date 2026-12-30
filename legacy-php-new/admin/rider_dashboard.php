@@ -57,7 +57,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
             log_activity($conn, 'rider_delivery_failed', "Rider reported delivery issue on Order #$order_id: $reason", [
                 'entity_type' => 'order',
                 'entity_id' => $order_id,
-                'entity_ref' => '#' . $order_id
+                'entity_ref' => '#' . $order_id,
+                'metadata' => ['reason' => $reason, 'previous_status' => $curr_order['status'] ?? '', 'new_status' => 'Failed']
             ]);
             $msg = "Order #$order_id marked as Delivery Issue: $reason.";
         } else {

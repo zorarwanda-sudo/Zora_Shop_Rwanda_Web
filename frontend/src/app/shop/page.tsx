@@ -1,20 +1,61 @@
 'use client';
 
 import React, { useState, useEffect, Suspense } from 'react';
+import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { Header } from '@/components/layout/Header';
 import { Footer } from '@/components/layout/Footer';
 import { ProductCard } from '@/components/product/ProductCard';
 import { Product, Category } from '@/types';
 import { useLanguage } from '@/context/LanguageContext';
+import { productUrl } from '@/lib/productUrl';
+import Swal from 'sweetalert2';
 
 function ShopContent() {
   const searchParams = useSearchParams();
   const initialCategory = searchParams.get('category') ? Number(searchParams.get('category')) : null;
   const initialSearch = searchParams.get('search') || '';
-  const initialSort = searchParams.get('sort') || 'default';
+  const initialSortParam = searchParams.get('sort') || 'default';
+  const initialSort = initialSortParam === 'price-asc' ? 'price_asc' : initialSortParam === 'price-desc' ? 'price_desc' : initialSortParam;
+  const dealsOnly = searchParams.get('deals') === '1';
+  const promoCouponParam = (searchParams.get('coupon') || '').trim().toUpperCase();
 
-  const { t } = useLanguage();
+  useEffect(() => {
+    if (!promoCouponParam) return;
+    let cancelled = false;
+    fetch(`/api/coupons?code=${encodeURIComponent(promoCouponParam)}`)
+      .then(r => r.json())
+      .then(d => {
+        if (cancelled) return;
+        const c = d?.coupon;
+        const detailHtml = c
+          ? `Use code <strong>${promoCouponParam}</strong> at checkout for <strong>${
+              c.discount_type === 'percentage'
+                ? `${c.discount_value}% OFF`
+                : `${Number(c.discount_value).toLocaleString()} RWF OFF`
+            }</strong>${Number(c.min_spend || 0) > 0 ? ` (min spend ${Number(c.min_spend).toLocaleString()} RWF)` : ''}.`
+          : `Use code <strong>${promoCouponParam}</strong> in your cart or checkout to claim your promotion.`;
+        void Swal.fire({
+          icon: 'success',
+          title: 'Promotion Coupon Ready!',
+          html: detailHtml,
+          confirmButtonText: 'Copy Code & Shop',
+          confirmButtonColor: '#02387e',
+          showCancelButton: true,
+          cancelButtonText: 'Continue Shopping',
+        }).then(res => {
+          if (res.isConfirmed && navigator.clipboard) {
+            void navigator.clipboard.writeText(promoCouponParam).catch(() => {});
+          }
+        });
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [promoCouponParam]);
+
+  const { lang, t } = useLanguage();
   const [products, setProducts] = useState<Product[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [selectedCategories, setSelectedCategories] = useState<number[]>(initialCategory ? [initialCategory] : []);
@@ -23,6 +64,51 @@ function ShopContent() {
   const [loading, setLoading] = useState(true);
   const [categoriesExpanded, setCategoriesExpanded] = useState(false);
   const [expandedParents, setExpandedParents] = useState<Record<number, boolean>>({});
+  const [suggestions, setSuggestions] = useState<Array<{ id: number; name: string; price: number; discount_price?: number | null; discount_expiry?: string | null; image: string; cat_name?: string; matched_tag?: string | null }>>([]);
+  const [showSuggestions, setShowSuggestions] = useState(false);
+  const searchBoxRef = React.useRef<HTMLFormElement>(null);
+
+  // Sync URL query params when searching from the navbar while already on /shop
+  useEffect(() => {
+    setSearch(initialSearch);
+  }, [initialSearch]);
+
+  useEffect(() => {
+    if (initialCategory) {
+      setSelectedCategories([initialCategory]);
+    }
+  }, [initialCategory]);
+
+  useEffect(() => {
+    const q = search.trim();
+    if (q.length < 2) {
+      setSuggestions([]);
+      return;
+    }
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      fetch(`/api/products/suggestions?q=${encodeURIComponent(q)}`, { signal: controller.signal, cache: 'no-store' })
+        .then(r => r.json())
+        .then(d => {
+          if (!controller.signal.aborted && d?.status === 'success' && Array.isArray(d.suggestions)) {
+            setSuggestions(d.suggestions);
+          }
+        })
+        .catch(() => {});
+    }, 160);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [search]);
+
+  useEffect(() => {
+    const onOutside = (e: MouseEvent) => {
+      if (!searchBoxRef.current?.contains(e.target as Node)) setShowSuggestions(false);
+    };
+    document.addEventListener('mousedown', onOutside);
+    return () => document.removeEventListener('mousedown', onOutside);
+  }, []);
 
   const readJson = async (response: Response) => {
     const text = await response.text();
@@ -53,12 +139,21 @@ function ShopContent() {
       .then(readJson)
       .then(data => {
         if (data.status === 'success') {
-          setProducts(data.products);
+          let list: Product[] = data.products || [];
+          if (dealsOnly) {
+            list = list.filter(p => {
+              if (!p.discount_price || p.discount_price <= 0) return false;
+              if (!p.discount_expiry || p.discount_expiry.startsWith('0000-00-00')) return true;
+              const exp = Date.parse(p.discount_expiry);
+              return Number.isNaN(exp) || exp > Date.now();
+            });
+          }
+          setProducts(list);
         }
       })
       .catch(() => {})
       .finally(() => setLoading(false));
-  }, [selectedCategories, search, sort]);
+  }, [selectedCategories, search, sort, dealsOnly]);
 
   const clearFilters = () => {
     setSelectedCategories([]);
@@ -124,7 +219,7 @@ function ShopContent() {
                               style={{ cursor: 'pointer', width: '1.1rem', height: '1.1rem', borderColor: 'var(--text3)' }}
                             />
                             <label className="form-check-label flex-grow-1" htmlFor={`cat_${parent.id}`} style={{ fontSize: '0.95rem', cursor: 'pointer' }}>
-                              {parent.name}
+                              {lang === 'rw' ? parent.name_rw || parent.name : parent.name_en || parent.name}
                             </label>
                             {children.length > 0 && (
                               <button
@@ -152,7 +247,7 @@ function ShopContent() {
                                   style={{ cursor: 'pointer', borderColor: 'var(--text3)' }}
                                 />
                                 <label className="form-check-label" htmlFor={`cat_${child.id}`} style={{ fontSize: '0.85rem', cursor: 'pointer', color: 'var(--text2)' }}>
-                                  {child.name}
+                                  {lang === 'rw' ? child.name_rw || child.name : child.name_en || child.name}
                                 </label>
                               </div>
                             ))}
@@ -176,7 +271,11 @@ function ShopContent() {
               </div>
               <div className="shop-listing-controls">
                 <form
-                  onSubmit={event => event.preventDefault()}
+                  ref={searchBoxRef}
+                  onSubmit={event => {
+                    event.preventDefault();
+                    setShowSuggestions(false);
+                  }}
                   className="d-flex align-items-center search-autocomplete-form shop-search-form"
                 >
                   <div className="input-group shop-search-group">
@@ -186,12 +285,53 @@ function ShopContent() {
                       className="form-control shop-search-input"
                       placeholder={t('search_placeholder')}
                       value={search}
-                      onChange={event => setSearch(event.target.value)}
+                      onFocus={() => suggestions.length > 0 && setShowSuggestions(true)}
+                      onChange={event => {
+                        setSearch(event.target.value);
+                        setShowSuggestions(true);
+                      }}
                       autoComplete="off"
                     />
                     <button className="btn btn-accent shop-search-button" type="submit" aria-label={t('search_placeholder')}>
                       <i className="fas fa-search"></i>
                     </button>
+                    {showSuggestions && suggestions.length > 0 && (
+                      <div className="zora-search-suggestions shop-search-suggestions shadow-lg" role="listbox">
+                        {suggestions.map(item => {
+                          const expMs = item.discount_expiry && !item.discount_expiry.startsWith('0000-00-00')
+                            ? Date.parse(item.discount_expiry)
+                            : Number.NaN;
+                          const hasDiscount = Boolean(
+                            item.discount_price && item.discount_price > 0 && (Number.isNaN(expMs) || expMs > Date.now())
+                          );
+                          const effPrice = hasDiscount ? Number(item.discount_price) : Number(item.price || 0);
+                          return (
+                            <Link
+                              key={item.id}
+                              href={productUrl(item.id)}
+                              className="zora-suggestion-item"
+                              onClick={() => setShowSuggestions(false)}
+                            >
+                              <img
+                                src={item.image?.startsWith('http') || item.image?.startsWith('/') ? item.image : `/uploads/${item.image}`}
+                                alt={item.name}
+                                onError={e => { (e.currentTarget as HTMLImageElement).src = '/uploads/default_product.jpg'; }}
+                              />
+                              <div className="flex-grow-1 min-w-0">
+                                <div className="fw-semibold text-truncate small">{item.name}</div>
+                                <div className="text-muted text-truncate" style={{ fontSize: '0.72rem' }}>
+                                  {item.cat_name || 'Product'} ·{' '}
+                                  <span className={hasDiscount ? 'text-danger fw-semibold' : ''}>
+                                    {effPrice.toLocaleString()} RWF
+                                  </span>
+                                  {item.matched_tag && <span className="ms-1 opacity-75">· #{item.matched_tag}</span>}
+                                </div>
+                              </div>
+                            </Link>
+                          );
+                        })}
+                      </div>
+                    )}
                   </div>
                 </form>
                 <form id="sortForm" onSubmit={event => event.preventDefault()}>

@@ -11,6 +11,7 @@ import productsRouter from './routes/products';
 import categoriesRouter from './routes/categories';
 import ordersRouter from './routes/orders';
 import couponsRouter from './routes/coupons';
+import promotionsRouter from './routes/promotions';
 import deliveryMethodsRouter from './routes/deliveryMethods';
 import ridersRouter from './routes/riders';
 import locationsRouter from './routes/locations';
@@ -19,6 +20,11 @@ import notificationsRouter from './routes/notifications';
 import uploadRouter from './routes/upload';
 import adminRouter from './routes/admin';
 import supportRouter from './routes/support';
+import streetsRouter from './routes/streets';
+import pagesRouter from './routes/pages';
+import appRouter, { legacyApiAppHandler } from './routes/app';
+import { getStoreSettings } from './db/db';
+import { query } from './db/postgres';
 
 dotenv.config();
 
@@ -77,12 +83,32 @@ app.get('/', (req: Request, res: Response) => {
   });
 });
 
-app.get('/health', (req: Request, res: Response) => {
-  res.json({ status: 'ok', uptime: process.uptime() });
+app.get('/health', async (_req: Request, res: Response) => {
+  try {
+    await query('SELECT 1');
+    res.json({ status: 'ok', db: 'connected', uptime: process.uptime() });
+  } catch {
+    res.status(503).json({ status: 'error', db: 'disconnected', uptime: process.uptime() });
+  }
 });
 
-app.get('/api/health', (req: Request, res: Response) => {
-  res.json({ status: 'ok', uptime: process.uptime() });
+app.get('/api/health', async (_req: Request, res: Response) => {
+  try {
+    await query('SELECT 1');
+    res.json({ status: 'ok', db: 'connected', uptime: process.uptime() });
+  } catch {
+    res.status(503).json({ status: 'error', db: 'disconnected', uptime: process.uptime() });
+  }
+});
+
+// Public store settings alias
+app.get('/api/settings', async (_req: Request, res: Response) => {
+  try {
+    const settings = await getStoreSettings();
+    res.json({ status: 'success', settings });
+  } catch (err: any) {
+    res.status(500).json({ status: 'error', message: err.message });
+  }
 });
 
 // API Routes
@@ -91,6 +117,7 @@ app.use('/api/products', productsRouter);
 app.use('/api/categories', categoriesRouter);
 app.use('/api/orders', ordersRouter);
 app.use('/api/coupons', couponsRouter);
+app.use('/api/promotions', promotionsRouter);
 app.use('/api/delivery-methods', deliveryMethodsRouter);
 app.use('/api/riders', ridersRouter);
 app.use('/api/locations', locationsRouter);
@@ -99,6 +126,12 @@ app.use('/api/notifications', notificationsRouter);
 app.use('/api/upload', uploadRouter);
 app.use('/api/admin', adminRouter);
 app.use('/api/support', supportRouter);
+app.use('/api/streets', streetsRouter);
+app.use('/api/pages', pagesRouter);
+app.use('/api/app', appRouter);
+
+// Drop-in compatibility route for mobile apps calling legacy /api_app.php?action=...
+app.all('/api_app.php', legacyApiAppHandler);
 
 // 404 handler for API routes
 app.use((req: Request, res: Response) => {

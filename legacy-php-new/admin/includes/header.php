@@ -614,10 +614,10 @@ document.addEventListener('DOMContentLoaded', function() {
                 </span>
             <?php else: ?>
             <div class="dropdown">
-                <button class="btn btn-sm d-flex align-items-center justify-content-center position-relative" type="button" id="adminOrderNotificationsMobile" data-bs-toggle="dropdown" aria-expanded="false" style="color: var(--text); background: var(--bg3); border-radius: 50px; width: 36px; height: 36px; box-shadow: none;" title="Notifications">
-                    <i class="fas fa-bell"></i>
+                <button class="btn btn-sm admin-header-icon-btn admin-notif-bell-btn" type="button" id="adminOrderNotificationsMobile" data-bs-toggle="dropdown" aria-expanded="false" title="Notifications" aria-label="Notifications">
+                    <i class="far fa-bell"></i>
                     <?php if($unread_notifs > 0): ?>
-                        <span class="position-absolute top-0 start-100 translate-middle badge rounded-pill bg-danger notif-indicator-badge" style="font-size: 0.6rem;">
+                        <span class="badge rounded-pill bg-danger notif-indicator-badge">
                             <?= $unread_notifs > 99 ? '99+' : $unread_notifs ?>
                         </span>
                     <?php endif; ?>
@@ -861,10 +861,10 @@ document.addEventListener('DOMContentLoaded', function() {
             <div class="d-flex align-items-center gap-2">
                 <?php if (!$is_data_entry_nav): ?>
                 <div class="dropdown d-none d-md-block">
-                    <button class="btn btn-sm d-flex align-items-center justify-content-center position-relative" type="button" id="adminOrderNotifications" data-bs-toggle="dropdown" aria-expanded="false" style="color: var(--text); background: var(--bg3); border-radius: 50px; width: 30px; height: 30px; font-size: 0.8rem; box-shadow: none;" title="Notifications">
-                        <i class="fas fa-bell"></i>
+                    <button class="btn btn-sm admin-header-icon-btn admin-notif-bell-btn" type="button" id="adminOrderNotifications" data-bs-toggle="dropdown" aria-expanded="false" title="Notifications" aria-label="Notifications">
+                        <i class="far fa-bell"></i>
                         <?php if($unread_notifs > 0): ?>
-                            <span class="position-absolute top-0 start-100 translate-middle badge rounded-pill bg-danger notif-indicator-badge" style="font-size: 0.55rem;">
+                            <span class="badge rounded-pill bg-danger notif-indicator-badge">
                                 <?= $unread_notifs > 99 ? '99+' : $unread_notifs ?>
                             </span>
                         <?php endif; ?>
@@ -906,7 +906,7 @@ document.addEventListener('DOMContentLoaded', function() {
                 </script>
                 <?php endif; ?>
 
-                <button onclick="toggleDarkMode()" class="btn btn-sm d-none d-md-flex align-items-center justify-content-center" style="color: var(--text); background: var(--bg3); border-radius: 50px; width: 30px; height: 30px; font-size: 0.8rem; box-shadow: none;" title="Toggle Dark Mode">
+                <button onclick="toggleDarkMode()" class="btn btn-sm d-none d-md-inline-flex admin-header-icon-btn" title="Toggle Dark Mode" aria-label="Toggle Dark Mode">
                     <i class="fas fa-moon darkModeIcon"></i>
                 </button>
                 

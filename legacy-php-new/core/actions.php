@@ -598,7 +598,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $ord_info_q = mysqli_query($conn, "SELECT order_number, total_amount FROM orders WHERE id = $order_id AND user_id = $user_id LIMIT 1");
         $ord_info = $ord_info_q ? mysqli_fetch_assoc($ord_info_q) : null;
         $ord_ref = !empty($ord_info['order_number']) ? $ord_info['order_number'] : ('#' . $order_id);
-        $cancel_reason_text = 'Cancelled by customer (' . $cust_name . ')';
+        $posted_reason = mb_substr(trim((string)($_POST['cancel_reason'] ?? '')), 0, 255);
+        if ($posted_reason === '') {
+            header("Location: ../user_panel.php?error=" . urlencode("Please enter a reason why you are cancelling this order."));
+            exit;
+        }
+        $cancel_reason_text = $posted_reason;
         $cancel_reason_esc = mysqli_real_escape_string($conn, $cancel_reason_text);
         
         $sql = "UPDATE orders SET status = 'Cancelled', cancel_reason = '$cancel_reason_esc', cancelled_at = NOW(), cancelled_by = $user_id, cancelled_by_name = '$cust_name_esc', cancelled_by_role = 'user' WHERE id = $order_id AND user_id = $user_id AND status = 'Pending'";
@@ -712,6 +717,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $subject = "Delivery Location Updated - " . $order_num;
                 $track_link = get_site_base_url() . "order_track.php?order_number=" . urlencode($order_num);
                 
+                $embedded_images = [];
+                $items_rows_html = zora_build_order_email_items_rows($conn, $order_id, $embedded_images);
+                $items_block_html = '';
+                if ($items_rows_html !== '') {
+                    $items_block_html = "<div style='background-color: #f8fafc; border: 1px solid #e2e8f0; border-radius: 12px; padding: 16px 20px; margin: 20px 0;'>
+                        <div style='font-weight: 700; font-size: 14px; color: #0f172a; padding-bottom: 10px; margin-bottom: 10px; border-bottom: 1px solid #e2e8f0;'>Ordered Products</div>
+                        <table width='100%' cellpadding='0' cellspacing='0' style='border-collapse: collapse; font-size: 14px;'>{$items_rows_html}</table>
+                    </div>";
+                }
+
                 $loc_body = "<p>Your delivery location for order <strong>" . htmlspecialchars($order_num) . "</strong> has been successfully updated.</p>
                 <div style='background-color: #f8fafc; border: 1px solid #e2e8f0; padding: 18px 20px; border-radius: 10px; margin: 20px 0;'>
                     <div style='color: #64748b; font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 1px; margin-bottom: 5px;'>New Delivery Location</div>
@@ -720,10 +735,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 if ($new_fee != $old_fee) {
                     $loc_body .= "<p>Your updated total including the adjusted delivery fee is <strong>" . number_format($new_total, 0) . " RWF</strong>.</p>";
                 }
+                $loc_body .= $items_block_html;
                 $loc_body .= "<p>Click below to track your order live:</p>";
                 
                 $html = build_branded_email_template("Delivery Location Updated", $name, $loc_body, "Track Your Order", $track_link);
-                sendMail($to, $name, $subject, $html);
+                sendMail($to, $name, $subject, $html, $embedded_images);
             }
             header("Location: ../user_panel.php?msg=" . urlencode("Location updated successfully. Total price adjusted."));
         } else {

@@ -92,11 +92,9 @@ function renderOrderCard($order, $conn, $isActiveTab) {
                 </span>
                 <?php if ($order['status'] === 'Pending'): ?>
                     <button type="button" class="btn btn-sm btn-outline-primary border-0" data-bs-toggle="modal" data-bs-target="#editLocationModal<?= $order['id'] ?>"><i class="fas fa-edit me-1"></i><?= __('edit_location') ?></button>
-                    <form action="core/actions.php" method="POST" class="m-0 p-0" onsubmit="return customConfirm(event, 'Are you sure you want to cancel this order?');">
-                        <input type="hidden" name="action" value="cancel_order_user">
-                        <input type="hidden" name="order_id" value="<?= $order['id'] ?>">
-                        <button type="submit" class="btn btn-sm btn-outline-danger border-0"><i class="fas fa-trash me-1"></i><?= __('cancel_order') ?></button>
-                    </form>
+                    <button type="button" class="btn btn-sm btn-outline-danger border-0" onclick="openUserCancelOrderModal(<?= (int)$order['id'] ?>, '<?= htmlspecialchars($order['order_number'] ?: ('#' . $order['id']), ENT_QUOTES, 'UTF-8') ?>')">
+                        <i class="fas fa-times-circle me-1"></i><?= __('cancel_order') ?>
+                    </button>
                 <?php endif; ?>
                 <?php if (in_array($order['status'], ['Delivered', 'Cancelled']) && !$isActiveTab): ?>
                     <form action="core/actions.php" method="POST" class="m-0 p-0" onsubmit="return customConfirm(event, 'Are you sure you want to remove this order from your history?');">
@@ -171,11 +169,11 @@ function renderOrderCard($order, $conn, $isActiveTab) {
                         <?= htmlspecialchars($location_str) ?>
                     </span>
                 </div>
-                <?php if (in_array($order['status'], ['Cancelled', 'Auto-Cancelled', 'Declined'])): ?>
+                <?php if (in_array($order['status'], ['Cancelled', 'Auto-Cancelled', 'Declined', 'Failed'])): ?>
                 <div>
                     <span class="text-muted-custom d-block mb-1" style="font-size: 0.9rem;">Status &amp; Reason</span>
                     <span class="fw-bold text-danger d-block" style="font-size: 0.95rem;">
-                        <i class="fas fa-times-circle me-1"></i> Cancelled on <?= date('M d, H:i', strtotime($order['cancelled_at'] ?? ($order['updated_at'] ?? $order['created_at']))) ?>
+                        <i class="fas fa-times-circle me-1"></i> <?= htmlspecialchars($order['status']) ?> on <?= date('M d, H:i', strtotime($order['cancelled_at'] ?? ($order['updated_at'] ?? $order['created_at']))) ?>
                         <?php if (!empty($order['cancelled_by_name'])): ?>
                             <span class="fw-normal text-muted ms-1">(by <?= htmlspecialchars($order['cancelled_by_name']) ?>)</span>
                         <?php endif; ?>
@@ -502,6 +500,49 @@ function renderOrderCard($order, $conn, $isActiveTab) {
   </div>
 </div>
 
+<!-- User Cancel Order Reason Modal -->
+<div class="modal fade" id="userCancelOrderModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content border-0 shadow-lg" style="background: var(--bg2); border-radius: 16px; overflow: hidden;">
+      <div class="modal-header border-0 pb-2" style="background: rgba(220, 38, 38, 0.08);">
+        <h5 class="modal-title fw-bold text-danger">
+          <i class="fas fa-times-circle me-2"></i>Cancel Order <span id="userCancelOrderRef" class="font-monospace"></span>
+        </h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+      <form action="core/actions.php" method="POST" id="userCancelOrderForm">
+        <input type="hidden" name="action" value="cancel_order_user">
+        <input type="hidden" name="order_id" id="userCancelOrderId" value="">
+        <div class="modal-body pt-3">
+          <p class="small text-muted-custom mb-2">Please tell us why you want to cancel this order:</p>
+          <div class="d-flex flex-wrap gap-2 mb-3">
+            <?php
+              $cust_cancel_presets = [
+                  'Changed my mind / Ordered by mistake',
+                  'Found another product / better price',
+                  'Delivery time is too long',
+                  'Wrong delivery address or phone',
+              ];
+              foreach ($cust_cancel_presets as $preset):
+            ?>
+              <button type="button" class="btn btn-sm btn-outline-secondary rounded-pill px-3 user-cancel-preset-btn" onclick="selectUserCancelPreset(this.dataset.reason)" data-reason="<?= htmlspecialchars($preset, ENT_QUOTES, 'UTF-8') ?>" style="font-size: 0.78rem;">
+                <?= htmlspecialchars($preset) ?>
+              </button>
+            <?php endforeach; ?>
+          </div>
+          <label for="userCancelOrderReasonInput" class="form-label fw-semibold small">Cancellation Reason <span class="text-danger">*</span></label>
+          <textarea name="cancel_reason" id="userCancelOrderReasonInput" class="form-control" rows="3" maxlength="255" required placeholder="Write the reason why you are cancelling this order..." style="background: var(--bg1); color: var(--text); border-color: var(--border);"></textarea>
+          <div id="userCancelReasonError" class="text-danger small mt-1 d-none">Please enter a reason before cancelling your order.</div>
+        </div>
+        <div class="modal-footer border-0 pt-0">
+          <button type="button" class="btn btn-secondary rounded-pill px-4" data-bs-dismiss="modal">Keep Order</button>
+          <button type="submit" class="btn btn-danger rounded-pill px-4 fw-semibold">Confirm Cancellation</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+
 <style>
 #orderTabs .nav-link.active {
     background-color: var(--accent);
@@ -566,6 +607,21 @@ document.addEventListener('DOMContentLoaded', function() {
 });
 
 document.addEventListener("DOMContentLoaded", function() {
+    const cancelForm = document.getElementById('userCancelOrderForm');
+    if (cancelForm) {
+        cancelForm.addEventListener('submit', function(e) {
+            const input = document.getElementById('userCancelOrderReasonInput');
+            const err = document.getElementById('userCancelReasonError');
+            if (!input || !input.value.trim()) {
+                e.preventDefault();
+                if (err) err.classList.remove('d-none');
+                if (input) input.focus();
+            } else if (err) {
+                err.classList.add('d-none');
+            }
+        });
+    }
+
     const urlParams = new URLSearchParams(window.location.search);
     const tab = urlParams.get('tab');
     if (tab) {
@@ -576,6 +632,39 @@ document.addEventListener("DOMContentLoaded", function() {
         }
     }
 });
+
+function openUserCancelOrderModal(orderId, orderRef) {
+    const idInput = document.getElementById('userCancelOrderId');
+    const refSpan = document.getElementById('userCancelOrderRef');
+    const reasonInput = document.getElementById('userCancelOrderReasonInput');
+    const err = document.getElementById('userCancelReasonError');
+    if (idInput) idInput.value = orderId;
+    if (refSpan) refSpan.textContent = orderRef || ('#' + orderId);
+    if (reasonInput) reasonInput.value = '';
+    if (err) err.classList.add('d-none');
+    document.querySelectorAll('.user-cancel-preset-btn').forEach(b => b.classList.remove('active', 'btn-danger', 'text-white'));
+    const modalEl = document.getElementById('userCancelOrderModal');
+    if (modalEl) {
+        bootstrap.Modal.getOrCreateInstance(modalEl).show();
+        setTimeout(() => { if (reasonInput) reasonInput.focus(); }, 250);
+    }
+}
+
+function selectUserCancelPreset(reason) {
+    const reasonInput = document.getElementById('userCancelOrderReasonInput');
+    const err = document.getElementById('userCancelReasonError');
+    if (reasonInput) {
+        reasonInput.value = reason;
+        reasonInput.focus();
+    }
+    if (err) err.classList.add('d-none');
+    document.querySelectorAll('.user-cancel-preset-btn').forEach(btn => {
+        const match = btn.dataset.reason === reason;
+        btn.classList.toggle('btn-danger', match);
+        btn.classList.toggle('text-white', match);
+        btn.classList.toggle('btn-outline-secondary', !match);
+    });
+}
 </script>
 
 <?php require_once 'includes/footer.php'; ?>

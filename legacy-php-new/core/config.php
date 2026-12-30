@@ -852,6 +852,43 @@ if (!function_exists('cascade_delivery_fee_update')) {
 
 // Helper function to restore stock when an order is cancelled
 if (!function_exists('restock_order_items')) {
+    function sync_product_stock_status($conn, $product_id) {
+        $product_id = (int)$product_id;
+        if ($product_id <= 0) return false;
+
+        $stock_q = mysqli_query($conn, "SELECT stock FROM products WHERE id = $product_id LIMIT 1");
+        if (!$stock_q || mysqli_num_rows($stock_q) === 0) return false;
+        $stock_row = mysqli_fetch_assoc($stock_q);
+        $total_stock = (int)($stock_row['stock'] ?? 0);
+
+        if ($total_stock <= 0) {
+            $updated = (bool)mysqli_query($conn, "UPDATE products SET status = 'draft' WHERE id = $product_id");
+            $link = function_exists('product_url') ? mysqli_real_escape_string($conn, product_url($product_id)) : mysqli_real_escape_string($conn, 'product.php?id=' . $product_id);
+            mysqli_query($conn, "DELETE FROM user_notifications WHERE link = '$link' AND message LIKE 'Special Offer:%'");
+            return $updated;
+        }
+
+        return true;
+    }
+
+    function sync_all_out_of_stock_product_statuses($conn) {
+        $sql = "UPDATE products p SET p.status = 'draft'
+                WHERE p.status = 'active'
+                AND COALESCE(p.stock, 0) <= 0
+                AND NOT EXISTS (
+                    SELECT 1 FROM product_images pi
+                    WHERE pi.product_id = p.id
+                      AND pi.is_gallery = 0
+                      AND COALESCE(pi.stock, 0) > 0
+                )
+                AND NOT EXISTS (
+                    SELECT 1 FROM product_inventory inv
+                    WHERE inv.product_id = p.id
+                      AND COALESCE(inv.stock, 0) > 0
+                )";
+        return (bool)mysqli_query($conn, $sql);
+    }
+
     function restock_order_items($conn, $order_id) {
         $order_id = (int)$order_id;
         if ($order_id <= 0) return false;
@@ -895,6 +932,26 @@ if (!function_exists('restock_order_items')) {
                 }
             }
         }
+
+        $restocked_products_q = mysqli_query($conn, "SELECT DISTINCT product_id FROM order_items WHERE order_id = $order_id");
+        if ($restocked_products_q) {
+            while ($restocked_product = mysqli_fetch_assoc($restocked_products_q)) {
+                $restocked_pid = (int)$restocked_product['product_id'];
+                if ($restocked_pid <= 0) continue;
+                $available_q = mysqli_query($conn,
+                    "SELECT 1 FROM products p
+                     WHERE p.id = $restocked_pid
+                       AND (
+                            COALESCE(p.stock, 0) > 0
+                            OR EXISTS (SELECT 1 FROM product_images pi WHERE pi.product_id = p.id AND pi.is_gallery = 0 AND COALESCE(pi.stock, 0) > 0)
+                            OR EXISTS (SELECT 1 FROM product_inventory inv WHERE inv.product_id = p.id AND COALESCE(inv.stock, 0) > 0)
+                       ) LIMIT 1"
+                );
+                if ($available_q && mysqli_num_rows($available_q) > 0) {
+                    mysqli_query($conn, "UPDATE products SET status = 'active' WHERE id = $restocked_pid");
+                }
+            }
+        }
         
         mysqli_query($conn, "UPDATE orders SET restocked = 1 WHERE id = $order_id");
         return true;
@@ -907,10 +964,10 @@ if (!function_exists('deduct_order_stock')) {
         $product_id = (int)$product_id;
         if ($product_id <= 0) return false;
 
-        $stock_q = mysqli_query($conn, "SELECT stock, image FROM products WHERE id = $product_id LIMIT 1");
-        if (!$stock_q || mysqli_num_rows($stock_q) === 0) return false;
-        $product = mysqli_fetch_assoc($stock_q);
-
+        $stock_q = mysqli_query($conn, "SELECT stock FROM products WHERE id = $product_id LIMIT 1");
+        $product_stock = ($stock_q && mysqli_num_rows($stock_q) > 0)
+            ? (int)(mysqli_fetch_assoc($stock_q)['stock'] ?? 0)
+            : 0;
         $variation_stock = 0;
         $variation_q = mysqli_query($conn, "SELECT COALESCE(SUM(GREATEST(stock, 0)), 0) AS total_stock FROM product_images WHERE product_id = $product_id AND is_gallery = 0");
         if ($variation_q) {
@@ -922,31 +979,10 @@ if (!function_exists('deduct_order_stock')) {
             $inventory_stock = (int)(mysqli_fetch_assoc($inventory_q)['total_stock'] ?? 0);
         }
 
-        if ((int)$product['stock'] > 0 || $variation_stock > 0 || $inventory_stock > 0) {
+        if ($product_stock > 0 || $variation_stock > 0 || $inventory_stock > 0) {
             return false;
         }
-
-        $image_paths = [];
-        if (!empty($product['image'])) $image_paths[] = $product['image'];
-        $images_q = mysqli_query($conn, "SELECT image_path FROM product_images WHERE product_id = $product_id");
-        if ($images_q) {
-            while ($image = mysqli_fetch_assoc($images_q)) {
-                if (!empty($image['image_path'])) $image_paths[] = $image['image_path'];
-            }
-        }
-
-        // Foreign keys preserve order_items and payment history by setting product_id to NULL.
-        $deleted = mysqli_query($conn, "DELETE FROM products WHERE id = $product_id AND stock <= 0");
-        if (!$deleted || mysqli_affected_rows($conn) !== 1) return false;
-
-        foreach (array_unique($image_paths) as $image_path) {
-            $file_name = basename(parse_url($image_path, PHP_URL_PATH) ?: $image_path);
-            if ($file_name !== '' && $file_name !== '.' && $file_name !== '..') {
-                $file_path = __DIR__ . '/../uploads/' . $file_name;
-                if (is_file($file_path)) @unlink($file_path);
-            }
-        }
-        return true;
+        return sync_product_stock_status($conn, $product_id);
     }
 
     function deduct_order_stock($conn, $order_id) {

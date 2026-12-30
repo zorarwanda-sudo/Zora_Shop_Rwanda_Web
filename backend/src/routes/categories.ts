@@ -5,7 +5,7 @@ import { getSessionUser } from '../utils/sessions';
 const router = Router();
 
 // GET /api/categories
-router.get('/', async (req: Request, res: Response) => {
+router.get('/', async (_req: Request, res: Response) => {
   try {
     const categories = await getCategories();
     res.setHeader('Cache-Control', 'public, s-maxage=60, stale-while-revalidate=180');
@@ -15,11 +15,24 @@ router.get('/', async (req: Request, res: Response) => {
   }
 });
 
+// GET /api/categories/:id
+router.get('/:id', async (req: Request, res: Response) => {
+  try {
+    const id = Number(req.params.id);
+    const categories = await getCategories();
+    const category = categories.find((c: any) => Number(c.id) === id);
+    if (!category) return res.status(404).json({ status: 'error', message: 'Category not found.' });
+    return res.json({ status: 'success', category });
+  } catch (err: any) {
+    return res.status(500).json({ status: 'error', message: err.message });
+  }
+});
+
 // POST /api/categories
 router.post('/', async (req: Request, res: Response) => {
   try {
     const user = await getSessionUser(req);
-    if (!user || !['admin', 'store_manager', 'data_entry'].includes(user.role)) {
+    if (!user || !['admin', 'store_manager'].includes(user.role)) {
       return res.status(user ? 403 : 401).json({ status: 'error', message: 'You are not allowed to manage categories.' });
     }
     const body = req.body;
@@ -33,11 +46,47 @@ router.post('/', async (req: Request, res: Response) => {
   }
 });
 
+// PUT /api/categories/:id
+router.put('/:id', async (req: Request, res: Response) => {
+  try {
+    const user = await getSessionUser(req);
+    if (!user || !['admin', 'store_manager'].includes(user.role)) {
+      return res.status(user ? 403 : 401).json({ status: 'error', message: 'You are not allowed to manage categories.' });
+    }
+    const id = Number(req.params.id);
+    if (!Number.isSafeInteger(id) || id <= 0) {
+      return res.status(400).json({ status: 'error', message: 'Invalid category ID.' });
+    }
+    const cat = await saveCategory({ ...req.body, id });
+    return res.json({ status: 'success', category: cat });
+  } catch (err: any) {
+    return res.status(500).json({ status: 'error', message: err.message });
+  }
+});
+
+// DELETE /api/categories/:id
+router.delete('/:id', async (req: Request, res: Response) => {
+  try {
+    const user = await getSessionUser(req);
+    if (!user || !['admin', 'store_manager'].includes(user.role)) {
+      return res.status(user ? 403 : 401).json({ status: 'error', message: 'You are not allowed to manage categories.' });
+    }
+    const id = Number(req.params.id);
+    if (!Number.isSafeInteger(id) || id <= 0) {
+      return res.status(400).json({ status: 'error', message: 'Invalid category ID.' });
+    }
+    await deleteCategory(id);
+    return res.json({ status: 'success', message: 'Category deleted' });
+  } catch (err: any) {
+    return res.status(500).json({ status: 'error', message: err.message });
+  }
+});
+
 // DELETE /api/categories
 router.delete('/', async (req: Request, res: Response) => {
   try {
     const user = await getSessionUser(req);
-    if (!user || !['admin', 'store_manager', 'data_entry'].includes(user.role)) {
+    if (!user || !['admin', 'store_manager'].includes(user.role)) {
       return res.status(user ? 403 : 401).json({ status: 'error', message: 'You are not allowed to manage categories.' });
     }
     const id = req.query.id as string | undefined;

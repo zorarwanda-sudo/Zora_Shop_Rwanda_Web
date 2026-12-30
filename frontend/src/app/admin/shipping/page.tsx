@@ -249,18 +249,19 @@ export default function AdminShippingPage() {
           </div>
           <div className="col-lg-6">
             <label className="form-label fw-bold small mb-1">Flat Delivery Fee for All Destinations</label>
-            <div className="input-group input-group-lg mb-2">
-              <span className="input-group-text bg-white border fw-bold text-muted">RWF</span>
+            <div className="input-group input-group-sm mb-2">
+              <span className="input-group-text border fw-bold text-muted" style={{ background: 'var(--bg3)', fontSize: '0.76rem' }}>RWF</span>
               <input
                 type="number"
                 min="0"
                 step="50"
                 className="form-control fw-bold"
+                style={{ fontSize: '0.8rem', height: '36px' }}
                 value={flatFee}
                 onChange={event => setFlatFee(event.target.value)}
                 placeholder="e.g. 2000"
               />
-              <button type="button" className="btn btn-primary px-3 fw-bold" disabled={saving} onClick={() => saveFee('save_all_destinations_fee')}>
+              <button type="button" className="btn btn-primary px-3 fw-bold" style={{ fontSize: '0.78rem' }} disabled={saving} onClick={() => saveFee('save_all_destinations_fee')}>
                 <i className="fas fa-check-double me-1" /> Apply
               </button>
             </div>
@@ -319,14 +320,14 @@ export default function AdminShippingPage() {
                 </div>
                 <div className="row g-3 align-items-end">
                   <div className="col-md-6">
-                    <label className="form-label fw-bold small">New Delivery Fee (RWF)</label>
-                    <div className="input-group">
-                      <span className="input-group-text bg-white border fw-bold text-muted">RWF</span>
-                      <input type="number" min="0" step="100" className="form-control form-control-lg fw-bold" value={fee} onChange={event => setFee(event.target.value)} required />
+                    <label className="form-label fw-bold mb-1" style={{ fontSize: '0.74rem' }}>New Delivery Fee (RWF)</label>
+                    <div className="input-group input-group-sm">
+                      <span className="input-group-text border fw-bold text-muted" style={{ background: 'var(--bg3)', fontSize: '0.74rem' }}>RWF</span>
+                      <input type="number" min="0" step="100" className="form-control fw-bold" style={{ height: '36px', fontSize: '0.82rem' }} value={fee} onChange={event => setFee(event.target.value)} required />
                     </div>
                   </div>
                   <div className="col-md-6">
-                    <button type="button" className="btn btn-primary btn-lg w-100 fw-bold" disabled={saving} onClick={() => saveFee('save_location_fee')}>
+                    <button type="button" className="btn btn-primary btn-sm w-100 fw-bold" style={{ height: '36px', fontSize: '0.78rem' }} disabled={saving} onClick={() => saveFee('save_location_fee')}>
                       <i className="fas fa-save me-2" /> Save Delivery Fee
                     </button>
                   </div>
@@ -342,20 +343,46 @@ export default function AdminShippingPage() {
               </div>
             )}
 
-            <hr className="my-4" />
-            <div className="p-4 bg-light rounded-4 border">
-              <h5 className="fw-bold mb-3">Search Destination</h5>
-              <label className="form-label text-muted small fw-bold">Destination Name</label>
-              <div className="input-group input-group-lg mb-3">
-                <input
-                  className="form-control bg-white"
-                  value={search}
-                  onChange={event => setSearch(event.target.value)}
-                  onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); void searchLocations(); } }}
-                  placeholder="Search (e.g. Kigali)..."
-                  autoComplete="off"
-                />
-                <button className="btn btn-primary px-4 fw-bold" type="button" onClick={searchLocations} disabled={searching}>
+            <hr className="my-3" />
+            <div className="p-3 rounded-3 border" style={{ background: 'var(--bg2)', borderColor: 'var(--border)' }}>
+              <div className="fw-bold mb-2" style={{ fontSize: '0.86rem', color: 'var(--text)' }}>Search Destination</div>
+              <label className="form-label text-muted fw-semibold mb-1" style={{ fontSize: '0.72rem' }}>Destination Name</label>
+              <div className="d-flex align-items-stretch mb-2">
+                <div className="position-relative flex-grow-1">
+                  <i
+                    className="fas fa-search position-absolute text-muted"
+                    style={{ left: '0.75rem', top: '50%', transform: 'translateY(-50%)', fontSize: '0.75rem', pointerEvents: 'none' }}
+                  />
+                  <input
+                    className="form-control"
+                    style={{
+                      height: '34px',
+                      minHeight: '34px',
+                      fontSize: '0.78rem',
+                      paddingLeft: '2rem',
+                      borderTopRightRadius: 0,
+                      borderBottomRightRadius: 0,
+                      background: 'var(--card)',
+                    }}
+                    value={search}
+                    onChange={event => setSearch(event.target.value)}
+                    onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); void searchLocations(); } }}
+                    placeholder="Search (e.g. Kigali)..."
+                    autoComplete="off"
+                  />
+                </div>
+                <button
+                  className="btn btn-primary btn-sm px-3 fw-bold text-nowrap"
+                  style={{
+                    height: '34px',
+                    fontSize: '0.76rem',
+                    borderTopLeftRadius: 0,
+                    borderBottomLeftRadius: 0,
+                  }}
+                  type="button"
+                  onClick={searchLocations}
+                  disabled={searching}
+                >
                   {searching ? <span className="spinner-border spinner-border-sm me-1" /> : <i className="fas fa-search me-1" />} Search
                 </button>
               </div>
@@ -386,16 +413,7 @@ export default function AdminShippingPage() {
         </div>
 
         <div className="col-lg-4">
-          <div className="admin-card p-4 mb-4">
-            <h5 className="fw-bold mb-2">Delivery Methods</h5>
-            <p className="text-muted small mb-4">
-              Manage the delivery methods available to customers at checkout, such as express delivery or store pickup.
-            </p>
-            <Link href="/admin/delivery-methods" className="btn btn-outline-primary fw-bold w-100">
-              <i className="fas fa-cog me-2" /> Configure Delivery Methods
-            </Link>
-          </div>
-          <div className="p-4 rounded-4" style={{ background: '#f0f7ff', border: '1.5px dashed #3b82f6' }}>
+          <div className="p-4 rounded-4" style={{ background: 'var(--bg3)', border: '1.5px dashed #3b82f6' }}>
             <h6 className="fw-bold text-primary mb-2"><i className="fas fa-info-circle me-2" />How it works</h6>
             <p className="small text-muted mb-0">
               Checkout combines the base location fee with any extra cost from the chosen delivery method.

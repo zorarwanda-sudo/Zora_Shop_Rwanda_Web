@@ -1,7 +1,29 @@
 'use client';
 
 import React, { createContext, useContext, useState, useEffect } from 'react';
+import Swal from 'sweetalert2';
 import { User, UserRole } from '@/types';
+
+const ROLE_LABELS: Record<UserRole, string> = {
+  user: 'Customer',
+  admin: 'Administrator',
+  store_manager: 'Store Manager',
+  rider: 'Delivery Rider',
+  data_entry: 'Data Entry',
+};
+
+function showAuthPopup(options: { icon: 'success' | 'info' | 'warning' | 'error'; title: string; text: string }) {
+  void Swal.fire({
+    icon: options.icon,
+    title: options.title,
+    text: options.text,
+    timer: 2600,
+    timerProgressBar: true,
+    showConfirmButton: true,
+    confirmButtonColor: '#02387e',
+    confirmButtonText: 'OK',
+  });
+}
 
 interface AuthContextType {
   user: User | null;
@@ -60,6 +82,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (data.status === 'success' && data.user) {
         const u = data.user as User;
         setUser(u);
+        const displayName = `${u.first_name || ''} ${u.last_name || ''}`.trim() || u.email;
+        showAuthPopup({
+          icon: 'success',
+          title: `Welcome back, ${displayName}!`,
+          text: `You are now logged in as ${ROLE_LABELS[u.role] || u.role}.`,
+        });
         return { success: true, user: u };
       }
       return { success: false, error: data.message || 'Invalid email or password.' };
@@ -87,6 +115,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
       const u = data.user as User;
       setUser(u);
+      const displayName = `${u.first_name || ''} ${u.last_name || ''}`.trim() || u.email;
+      showAuthPopup({
+        icon: 'success',
+        title: `Welcome to Zora Shop, ${displayName}!`,
+        text: 'Your account has been created and you are now logged in.',
+      });
       return { success: true, user: u };
     } catch (error) {
       console.error('Registration request failed:', error);
@@ -168,12 +202,25 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   const logout = async () => {
+    const previousName = user ? (`${user.first_name || ''} ${user.last_name || ''}`.trim() || user.email) : '';
     try {
       const response = await fetch('/api/auth/session', { method: 'DELETE' });
       if (!response.ok) throw new Error('The server could not end your session.');
       setUser(null);
+      showAuthPopup({
+        icon: 'success',
+        title: 'Logged Out',
+        text: previousName
+          ? `Goodbye, ${previousName}! You have been signed out successfully.`
+          : 'You have been signed out successfully.',
+      });
     } catch (error) {
       console.error('Sign-out request failed:', error);
+      showAuthPopup({
+        icon: 'error',
+        title: 'Logout Failed',
+        text: error instanceof Error ? error.message : 'Unable to sign you out right now.',
+      });
     }
   };
 

@@ -1,11 +1,16 @@
 import { Router, Request, Response } from 'express';
 import { getRiders, saveRider, deleteRider } from '../db/db';
+import { getSessionUser } from '../utils/sessions';
 
 const router = Router();
 
 // GET /api/riders
 router.get('/', async (req: Request, res: Response) => {
   try {
+    const user = await getSessionUser(req);
+    if (!user || !['admin', 'store_manager'].includes(user.role)) {
+      return res.status(user ? 403 : 401).json({ status: 'error', message: 'You are not allowed to view riders.' });
+    }
     const riders = await getRiders();
     return res.json({ status: 'success', riders });
   } catch (err: any) {
@@ -16,6 +21,10 @@ router.get('/', async (req: Request, res: Response) => {
 // POST /api/riders
 router.post('/', async (req: Request, res: Response) => {
   try {
+    const user = await getSessionUser(req);
+    if (!user || !['admin', 'store_manager'].includes(user.role)) {
+      return res.status(user ? 403 : 401).json({ status: 'error', message: 'You are not allowed to manage riders.' });
+    }
     const body = req.body;
     if (
       typeof body.first_name !== 'string' || !body.first_name.trim() ||
@@ -34,9 +43,31 @@ router.post('/', async (req: Request, res: Response) => {
   }
 });
 
+// PUT /api/riders/:id
+router.put('/:id', async (req: Request, res: Response) => {
+  try {
+    const user = await getSessionUser(req);
+    if (!user || !['admin', 'store_manager'].includes(user.role)) {
+      return res.status(user ? 403 : 401).json({ status: 'error', message: 'You are not allowed to manage riders.' });
+    }
+    const id = Number(req.params.id);
+    if (!Number.isSafeInteger(id) || id <= 0) {
+      return res.status(400).json({ status: 'error', message: 'Invalid rider ID.' });
+    }
+    const rider = await saveRider({ ...req.body, id });
+    return res.json({ status: 'success', rider });
+  } catch (err: any) {
+    return res.status(500).json({ status: 'error', message: err.message });
+  }
+});
+
 // PUT /api/riders
 router.put('/', async (req: Request, res: Response) => {
   try {
+    const user = await getSessionUser(req);
+    if (!user || !['admin', 'store_manager'].includes(user.role)) {
+      return res.status(user ? 403 : 401).json({ status: 'error', message: 'You are not allowed to manage riders.' });
+    }
     const body = req.body;
     if (
       !body.id ||
@@ -53,9 +84,31 @@ router.put('/', async (req: Request, res: Response) => {
   }
 });
 
+// DELETE /api/riders/:id
+router.delete('/:id', async (req: Request, res: Response) => {
+  try {
+    const user = await getSessionUser(req);
+    if (!user || !['admin', 'store_manager'].includes(user.role)) {
+      return res.status(user ? 403 : 401).json({ status: 'error', message: 'You are not allowed to manage riders.' });
+    }
+    const id = Number(req.params.id);
+    if (!Number.isSafeInteger(id) || id <= 0) {
+      return res.status(400).json({ status: 'error', message: 'Invalid rider ID.' });
+    }
+    await deleteRider(id);
+    return res.json({ status: 'success', message: 'Rider deleted' });
+  } catch (err: any) {
+    return res.status(500).json({ status: 'error', message: err.message });
+  }
+});
+
 // DELETE /api/riders
 router.delete('/', async (req: Request, res: Response) => {
   try {
+    const user = await getSessionUser(req);
+    if (!user || !['admin', 'store_manager'].includes(user.role)) {
+      return res.status(user ? 403 : 401).json({ status: 'error', message: 'You are not allowed to manage riders.' });
+    }
     const id = req.query.id as string | undefined;
     if (!id) {
       return res.status(400).json({ status: 'error', message: 'Rider ID required' });

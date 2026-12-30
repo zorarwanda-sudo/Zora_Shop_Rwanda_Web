@@ -1,6 +1,6 @@
 'use client';
 
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { createContext, useContext, useState, useEffect, useMemo } from 'react';
 import { CartItem, Product, Coupon } from '@/types';
 
 interface CartContextType {
@@ -21,33 +21,79 @@ interface CartContextType {
 
 const CartContext = createContext<CartContextType | undefined>(undefined);
 
+function computeCouponDiscount(coupon: Coupon | null, cart: CartItem[], subtotal: number): number {
+  if (!coupon || cart.length === 0 || subtotal <= 0) return 0;
+  if (coupon.expiry_date) {
+    const exp = Date.parse(coupon.expiry_date);
+    if (!Number.isNaN(exp) && exp <= Date.now()) return 0;
+  }
+  const eligibleSubtotal = coupon.product_id
+    ? cart
+        .filter(item => Number(item.product_id) === Number(coupon.product_id))
+        .reduce((sum, item) => sum + item.price * item.quantity, 0)
+    : subtotal;
+  if (eligibleSubtotal <= 0) return 0;
+  if (coupon.discount_type === 'percentage') {
+    const pct = Math.min(100, Math.max(0, Number(coupon.discount_value || 0)));
+    return Math.round((eligibleSubtotal * pct) / 100);
+  }
+  return Math.min(eligibleSubtotal, Math.max(0, Math.round(Number(coupon.discount_value || 0))));
+}
+
 export function CartProvider({ children }: { children: React.ReactNode }) {
   const [cart, setCart] = useState<CartItem[]>([]);
   const [appliedCoupon, setAppliedCoupon] = useState<Coupon | null>(null);
-  const [discount, setDiscount] = useState<number>(0);
   const [mounted, setMounted] = useState(false);
 
   useEffect(() => {
     setMounted(true);
     try {
-      const saved = localStorage.getItem('zora_cart');
-      if (saved) {
-        setCart(JSON.parse(saved));
+      const savedCart = localStorage.getItem('zora_cart');
+      if (savedCart) setCart(JSON.parse(savedCart));
+      const savedCoupon = localStorage.getItem('zora_coupon');
+      if (savedCoupon) {
+        const parsed = JSON.parse(savedCoupon) as Coupon;
+        if (parsed?.code && (!parsed.expiry_date || Date.parse(parsed.expiry_date) > Date.now())) {
+          setAppliedCoupon(parsed);
+        } else {
+          localStorage.removeItem('zora_coupon');
+        }
       }
     } catch {
-      // ignore
+      // ignore storage errors
     }
   }, []);
 
   useEffect(() => {
-    if (mounted) {
-      localStorage.setItem('zora_cart', JSON.stringify(cart));
-    }
+    if (!mounted) return;
+    localStorage.setItem('zora_cart', JSON.stringify(cart));
   }, [cart, mounted]);
 
-  const subtotal = cart.reduce((acc, item) => acc + item.price * item.quantity, 0);
+  useEffect(() => {
+    if (!mounted) return;
+    if (appliedCoupon) {
+      localStorage.setItem('zora_coupon', JSON.stringify(appliedCoupon));
+    } else {
+      localStorage.removeItem('zora_coupon');
+    }
+  }, [appliedCoupon, mounted]);
+
+  const subtotal = useMemo(
+    () => cart.reduce((acc, item) => acc + item.price * item.quantity, 0),
+    [cart]
+  );
+
+  // Always recalculate coupon discount live when cart quantities, items, or subtotal change
+  const discount = useMemo(
+    () => computeCouponDiscount(appliedCoupon, cart, subtotal),
+    [appliedCoupon, cart, subtotal]
+  );
+
   const total = Math.max(0, subtotal - discount);
-  const itemCount = cart.reduce((acc, item) => acc + item.quantity, 0);
+  const itemCount = useMemo(
+    () => cart.reduce((acc, item) => acc + item.quantity, 0),
+    [cart]
+  );
 
   const addToCart = (
     product: Product,
@@ -58,7 +104,13 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     imageOverride?: string,
     variantName?: string
   ) => {
-    const finalPrice = priceOverride ?? (product.discount_price && product.discount_price > 0 ? product.discount_price : product.price);
+    const expMs = product.discount_expiry && !product.discount_expiry.startsWith('0000-00-00')
+      ? Date.parse(product.discount_expiry)
+      : Number.NaN;
+    const discountActive = Boolean(
+      product.discount_price && product.discount_price > 0 && (Number.isNaN(expMs) || expMs > Date.now())
+    );
+    const finalPrice = priceOverride ?? (discountActive ? product.discount_price! : product.price);
     const finalImage = imageOverride ?? product.image;
     const cartKey = `${product.id}${variantName ? `_${variantName}` : ''}${color ? `_${color}` : ''}${size ? `_${size}` : ''}`;
 
@@ -66,7 +118,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
       const existingIdx = prev.findIndex(item => item.cart_key === cartKey);
       if (existingIdx > -1) {
         const updated = [...prev];
-        updated[existingIdx].quantity += quantity;
+        updated[existingIdx] = { ...updated[existingIdx], quantity: updated[existingIdx].quantity + quantity };
         return updated;
       }
       return [
@@ -80,8 +132,8 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
           size,
           variant_name: variantName,
           price: finalPrice,
-          image: finalImage
-        }
+          image: finalImage,
+        },
       ];
     });
   };
@@ -103,47 +155,52 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
   const clearCart = () => {
     setCart([]);
     setAppliedCoupon(null);
-    setDiscount(0);
   };
 
   const applyCouponCode = async (code: string): Promise<{ success: boolean; message: string }> => {
+    const trimmed = code.trim().toUpperCase();
+    if (!trimmed) {
+      return { success: false, message: 'Please enter a promo code.' };
+    }
     try {
       const productSubtotals = cart.reduce<Record<number, number>>((totals, item) => {
         totals[item.product_id] = (totals[item.product_id] || 0) + item.price * item.quantity;
         return totals;
       }, {});
       const params = new URLSearchParams({
-        code,
+        code: trimmed,
         subtotal: String(subtotal),
         product_subtotals: JSON.stringify(productSubtotals),
       });
-      const res = await fetch(`/api/coupons?${params.toString()}`);
+      const res = await fetch(`/api/coupons?${params.toString()}`, { cache: 'no-store' });
       const data = await res.json();
       if (!res.ok || data.status === 'error') {
         throw new Error(data.message || 'Failed to apply coupon.');
       }
       if (data.valid) {
+        const meta = data.coupon;
         setAppliedCoupon({
-          id: 99,
-          code: code.toUpperCase(),
-          discount_type: 'fixed',
-          discount_value: data.discount,
+          id: meta?.id ?? 0,
+          product_id: meta?.product_id ?? null,
+          code: (meta?.code || trimmed).toUpperCase(),
+          discount_type: meta?.discount_type === 'fixed' ? 'fixed' : meta?.discount_type === 'percentage' ? 'percentage' : 'fixed',
+          discount_value: meta?.discount_value !== undefined ? Number(meta.discount_value) : Number(data.discount || 0),
           min_spend: 0,
-          used_count: 1,
-          is_active: true
+          expiry_date: meta?.expiry_date ?? null,
+          used_count: 0,
+          is_active: true,
         });
-        setDiscount(data.discount);
-        return { success: true, message: data.message };
+        return { success: true, message: data.message || 'Coupon applied successfully!' };
       }
-      return { success: false, message: data.message };
-    } catch {
-      return { success: false, message: 'Failed to apply coupon.' };
+      setAppliedCoupon(null);
+      return { success: false, message: data.message || 'Invalid or expired promo code.' };
+    } catch (err) {
+      return { success: false, message: err instanceof Error ? err.message : 'Failed to apply coupon.' };
     }
   };
 
   const removeCoupon = () => {
     setAppliedCoupon(null);
-    setDiscount(0);
   };
 
   return (
@@ -161,7 +218,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
         itemCount,
         isReady: mounted,
         applyCouponCode,
-        removeCoupon
+        removeCoupon,
       }}
     >
       {children}

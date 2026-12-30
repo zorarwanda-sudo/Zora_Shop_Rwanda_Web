@@ -6,6 +6,8 @@ import { LanguageProvider } from './LanguageContext';
 import { AuthProvider } from './AuthContext';
 import { WishlistProvider } from './WishlistContext';
 import { CartProvider } from './CartContext';
+import { GlobalSelectEnhancer } from '@/components/common/GlobalSelectEnhancer';
+import { DynamicFavicon } from '@/components/common/DynamicFavicon';
 
 export function Providers({ children }: { children: React.ReactNode }) {
   return (
@@ -14,6 +16,8 @@ export function Providers({ children }: { children: React.ReactNode }) {
         <AuthProvider>
           <WishlistProvider>
             <CartProvider>
+              <DynamicFavicon />
+              <GlobalSelectEnhancer />
               {children}
             </CartProvider>
           </WishlistProvider>

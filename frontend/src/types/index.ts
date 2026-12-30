@@ -52,6 +52,9 @@ export interface Product {
   cat_name?: string;
   cat_name_en?: string;
   cat_name_rw?: string;
+  parent_cat_name?: string | null;
+  parent_cat_name_en?: string | null;
+  parent_cat_name_rw?: string | null;
   category_name?: string;
   name: string;
   brand?: string;
@@ -59,6 +62,7 @@ export interface Product {
   short_description?: string;
   description: string;
   price: number;
+  cost_price?: number | null;
   old_price?: number | null;
   discount_price?: number | null;
   discount_expiry?: string | null;
@@ -66,12 +70,15 @@ export interface Product {
   gallery_images?: string[];
   stock: number;
   base_stock?: number | null;
+  var_stock?: number;
+  delivered_qty?: number;
   rating: number;
   review_count?: number;
   is_featured: boolean;
   is_new: boolean;
   status?: 'active' | 'draft';
   created_by?: number | null;
+  creator_name?: string | null;
   tags?: string[];
   sizes?: string[];
   colors?: ProductColor[];

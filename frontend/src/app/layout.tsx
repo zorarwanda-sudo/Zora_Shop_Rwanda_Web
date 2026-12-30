@@ -1,7 +1,6 @@
 import type { Metadata, Viewport } from 'next';
 import './globals.css';
 import { Providers } from '@/context/Providers';
-import { SplashScreen } from '@/components/common/SplashScreen';
 
 export const viewport: Viewport = {
   width: 'device-width',
@@ -15,9 +14,14 @@ export const metadata: Metadata = {
     'Discover the latest fashion trends and top-quality tech at Zora Online Shopping. Shop clothes, shoes, and accessories with fast delivery in Kigali and across Rwanda.',
   keywords: 'Online shopping Rwanda, Zora shop Rwanda, buy clothes online Kigali, women fashion Rwanda, Kigali electronics',
   icons: {
-    icon: '/uploads/icon.png',
-    shortcut: '/uploads/icon.png',
-    apple: '/uploads/icon.png'
+    icon: [
+      { url: '/favicon.ico', type: 'image/x-icon' },
+      { url: '/uploads/favicon-48.png', sizes: '48x48', type: 'image/png' },
+      { url: '/uploads/favicon-96.png', sizes: '96x96', type: 'image/png' },
+      { url: '/uploads/icon.png', type: 'image/png' },
+    ],
+    shortcut: '/favicon.ico',
+    apple: '/uploads/apple-touch-icon.png',
   }
 };
 
@@ -84,7 +88,6 @@ export default function RootLayout({
       {/* Browser extensions such as Grammarly may inject attributes before React hydrates. */}
       <body className="page-fade-up" suppressHydrationWarning>
         <Providers>
-          <SplashScreen />
           {children}
         </Providers>
       </body>

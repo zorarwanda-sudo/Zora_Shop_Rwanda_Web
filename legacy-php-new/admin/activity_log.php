@@ -1,16 +1,24 @@
 <?php
+require_once __DIR__ . '/../core/config.php';
+
+if (isset($_GET['delete_log']) && ctype_digit((string)$_GET['delete_log'])) {
+    if (!isset($_SESSION['user_id']) || ($_SESSION['role'] ?? '') !== 'admin') {
+        header('Location: activity_log.php?error=' . urlencode('Only administrators can delete activity logs.'));
+        exit;
+    }
+    ensure_activity_log_schema($conn);
+    $delete_log_id = (int)$_GET['delete_log'];
+    $deleted = ($delete_log_id > 0 && mysqli_query($conn, "DELETE FROM activity_logs WHERE id = $delete_log_id") && mysqli_affected_rows($conn) > 0);
+    $redirect_query = $_GET;
+    unset($redirect_query['delete_log'], $redirect_query['error']);
+    $redirect_query['msg'] = $deleted ? 'Activity log record deleted.' : 'Activity log record not found or already deleted.';
+    header('Location: activity_log.php?' . http_build_query($redirect_query));
+    exit;
+}
+
 require_once 'includes/header.php';
 
 ensure_activity_log_schema($conn);
-
-if (isset($_GET['delete_log']) && ctype_digit((string)$_GET['delete_log']) && ($_SESSION['role'] ?? '') === 'admin') {
-    $delete_log_id = (int)$_GET['delete_log'];
-    mysqli_query($conn, "DELETE FROM activity_logs WHERE id = $delete_log_id");
-    $redirect_query = $_GET;
-    unset($redirect_query['delete_log']);
-    header('Location: activity_log.php' . (!empty($redirect_query) ? '?' . http_build_query($redirect_query) : ''));
-    exit;
-}
 
 // Filters
 $start_date = isset($_GET['start_date']) && preg_match('/^\d{4}-\d{2}-\d{2}$/', $_GET['start_date']) ? $_GET['start_date'] : date('Y-m-d', strtotime('-29 days'));
@@ -31,7 +39,7 @@ if ($action_filter !== '') {
 }
 if ($search_q !== '') {
     $s_esc = mysqli_real_escape_string($conn, $search_q);
-    $where[] = "(l.actor_name LIKE '%$s_esc%' OR l.entity_ref LIKE '%$s_esc%' OR l.description LIKE '%$s_esc%' OR l.ip_address LIKE '%$s_esc%')";
+    $where[] = "(l.actor_name LIKE '%$s_esc%' OR l.entity_ref LIKE '%$s_esc%' OR l.description LIKE '%$s_esc%' OR l.metadata LIKE '%$s_esc%' OR o.cancel_reason LIKE '%$s_esc%' OR l.ip_address LIKE '%$s_esc%')";
 }
 $where_sql = implode(' AND ', $where);
 
@@ -84,16 +92,68 @@ $recent_cancels_q = mysqli_query($conn, "SELECT o.id, o.order_number, o.total_am
     LIMIT 6");
 
 // Paginated activity rows
-$count_q = mysqli_query($conn, "SELECT COUNT(*) AS cnt FROM activity_logs l WHERE $where_sql");
+$count_q = mysqli_query($conn, "SELECT COUNT(*) AS cnt FROM activity_logs l LEFT JOIN orders o ON (l.entity_type = 'order' AND l.entity_id = o.id) WHERE $where_sql");
 $filtered_total = $count_q ? (int)(mysqli_fetch_assoc($count_q)['cnt'] ?? 0) : 0;
 $total_pages = max(1, (int)ceil($filtered_total / $per_page));
 
-$logs_q = mysqli_query($conn, "SELECT l.*, u.first_name, u.last_name, u.email as user_email
+$logs_q = mysqli_query($conn, "SELECT l.*, u.first_name, u.last_name, u.email as user_email, o.status as order_status, o.cancel_reason as order_cancel_reason, o.order_notes as order_notes
     FROM activity_logs l
     LEFT JOIN users u ON l.actor_id = u.id
+    LEFT JOIN orders o ON (l.entity_type = 'order' AND l.entity_id = o.id)
     WHERE $where_sql
     ORDER BY l.created_at DESC, l.id DESC
     LIMIT $per_page OFFSET $offset");
+
+if (!function_exists('zora_resolve_activity_reason')) {
+    function zora_resolve_activity_reason(array $log): array {
+        $meta = [];
+        if (!empty($log['metadata'])) {
+            $decoded = json_decode((string)$log['metadata'], true);
+            if (is_array($decoded)) {
+                $meta = $decoded;
+            }
+        }
+        $action = (string)($log['action_type'] ?? '');
+        $new_status = strtolower(trim((string)($meta['new_status'] ?? '')));
+        $order_status = strtolower(trim((string)($log['order_status'] ?? '')));
+        $meta_reason = trim((string)($meta['reason'] ?? $meta['fail_reason'] ?? ''));
+
+        $is_cancel_or_fail = in_array($action, ['order_cancelled', 'order_auto_cancelled', 'rider_delivery_failed'], true)
+            || ($action === 'order_status_updated' && in_array($new_status, ['cancelled', 'auto-cancelled', 'failed', 'declined'], true));
+
+        if (!$is_cancel_or_fail && $meta_reason === '') {
+            return ['text' => '', 'tone' => ''];
+        }
+
+        $reason = $meta_reason;
+        if ($reason === '' && ($action === 'rider_delivery_failed' || $new_status === 'failed')) {
+            if (preg_match('/delivery issue on Order #[^:]+:\s*(.+)$/i', (string)($log['description'] ?? ''), $m)) {
+                $reason = trim($m[1]);
+            } elseif (!empty($log['order_notes']) && preg_match_all('/\[Rider Note:\s*([^\]]+)\]/i', (string)$log['order_notes'], $nm) && !empty($nm[1])) {
+                $reason = trim((string)end($nm[1]));
+            }
+        }
+        if ($reason === '') {
+            $reason = trim((string)($log['order_cancel_reason'] ?? ''));
+        }
+        if ($reason === '') {
+            if ($action === 'order_auto_cancelled') {
+                $reason = 'Confirmation/payment time limit expired';
+            } elseif ($action === 'order_cancelled' || $new_status === 'cancelled') {
+                $reason = 'Cancelled (no reason recorded)';
+            } elseif ($action === 'rider_delivery_failed' || $new_status === 'failed') {
+                $reason = 'Delivery failed (no reason recorded)';
+            } elseif ($new_status === 'declined') {
+                $reason = 'Order declined';
+            } elseif ($order_status !== '') {
+                $reason = ucwords(str_replace('-', ' ', $order_status));
+            }
+        }
+
+        $tone = ($action === 'rider_delivery_failed' || $new_status === 'failed') ? 'warning' : 'danger';
+        return ['text' => $reason, 'tone' => $tone];
+    }
+}
 
 $action_labels = [
     'order_placed' => ['label' => 'Order Placed', 'icon' => 'fa-shopping-bag', 'cls' => 'act-pill-primary'],
@@ -258,7 +318,7 @@ $role_badges = [
         </div>
         <div class="col-12 col-md-2">
             <label class="form-label small fw-semibold mb-1">Search</label>
-            <input type="text" name="search" class="form-control form-control-sm" placeholder="User, order #, IP..." value="<?= htmlspecialchars($search_q) ?>">
+            <input type="text" name="search" class="form-control form-control-sm" placeholder="User, order #, reason..." value="<?= htmlspecialchars($search_q) ?>">
         </div>
         <div class="col-12 col-md-2 d-flex gap-2">
             <button type="submit" class="btn btn-sm btn-primary flex-grow-1"><i class="fas fa-filter me-1"></i> Filter</button>
@@ -286,9 +346,9 @@ $role_badges = [
                     <th>Timestamp</th>
                     <th>Performed By</th>
                     <th>Action</th>
-                    <th>Target</th>
                     <th>Details</th>
-                    <th class="text-end" style="width: 58px;">Action</th>
+                    <th>Order Reason</th>
+                    <th class="text-end" style="width: 58px;">Delete</th>
                 </tr>
             </thead>
             <tbody>
@@ -308,6 +368,7 @@ $role_badges = [
                         $r_info = $role_badges[$role_key] ?? ['label' => ucfirst($role_key), 'cls' => 'role-pill-guest'];
                         $a_info = $action_labels[$log['action_type']] ?? ['label' => ucwords(str_replace('_', ' ', $log['action_type'])), 'icon' => 'fa-dot-circle', 'cls' => 'act-pill-neutral'];
                         $initials = strtoupper(substr($actor_disp, 0, 1));
+                        $reason_info = zora_resolve_activity_reason($log);
 
                         $target_link = '';
                         if ($log['entity_type'] === 'order' && !empty($log['entity_id'])) {
@@ -341,21 +402,25 @@ $role_badges = [
                                 <span><?= htmlspecialchars($a_info['label']) ?></span>
                             </span>
                         </td>
-                        <td data-label="Target" style="white-space: nowrap;">
-                            <?php if (!empty($log['entity_ref'])): ?>
-                                <?php if ($target_link !== ''): ?>
-                                    <a href="<?= htmlspecialchars($target_link) ?>" class="activity-target-chip text-decoration-none font-monospace"><?= htmlspecialchars($log['entity_ref']) ?></a>
-                                <?php else: ?>
-                                    <span class="activity-target-chip font-monospace"><?= htmlspecialchars($log['entity_ref']) ?></span>
+                        <td data-label="Details" style="max-width: 320px;">
+                            <div style="color: var(--text2); font-size: 0.86rem; line-height: 1.4;">
+                                <?= htmlspecialchars($log['description']) ?>
+                                <?php if (!empty($log['entity_ref']) && $target_link !== ''): ?>
+                                    <a href="<?= htmlspecialchars($target_link) ?>" class="activity-target-chip text-decoration-none font-monospace ms-1"><?= htmlspecialchars($log['entity_ref']) ?></a>
                                 <?php endif; ?>
+                            </div>
+                        </td>
+                        <td data-label="Order Reason" style="max-width: 260px;">
+                            <?php if ($reason_info['text'] !== ''): ?>
+                                <span class="zora-reason-pill <?= $reason_info['tone'] === 'warning' ? 'reason-pill-warning' : 'reason-pill-danger' ?>" title="<?= htmlspecialchars($reason_info['text']) ?>">
+                                    <i class="fas <?= $reason_info['tone'] === 'warning' ? 'fa-exclamation-triangle' : 'fa-info-circle' ?>"></i>
+                                    <span><?= htmlspecialchars($reason_info['text']) ?></span>
+                                </span>
                             <?php else: ?>
                                 <span class="text-muted">-</span>
                             <?php endif; ?>
                         </td>
-                        <td data-label="Details" style="max-width: 340px;">
-                            <div style="color: var(--text2); font-size: 0.86rem; line-height: 1.4;"><?= htmlspecialchars($log['description']) ?></div>
-                        </td>
-                        <td data-label="Action" class="text-end">
+                        <td data-label="Delete" class="text-end">
                             <?php if (($_SESSION['role'] ?? '') === 'admin'): ?>
                                 <a href="activity_log.php?<?= htmlspecialchars(http_build_query(array_merge($_GET, ['delete_log' => (int)$log['id']]))) ?>" class="btn btn-sm btn-outline-danger activity-delete-btn" title="Delete activity log" onclick="return customConfirm(event, 'Delete this activity log entry permanently?')"><i class="fas fa-trash-alt"></i></a>
                             <?php endif; ?>
@@ -512,15 +577,36 @@ $role_badges = [
 .act-pill-danger { background: rgba(239, 68, 68, 0.14); color: #dc2626; }
 .act-pill-neutral { background: var(--bg3); color: var(--text2); }
 
+.zora-reason-pill {
+    display: inline-flex;
+    align-items: flex-start;
+    gap: 6px;
+    font-size: 0.78rem;
+    font-weight: 600;
+    line-height: 1.35;
+    padding: 4px 10px;
+    border-radius: 10px;
+    max-width: 100%;
+    word-break: break-word;
+}
+.zora-reason-pill i {
+    margin-top: 2px;
+    flex-shrink: 0;
+}
+.reason-pill-danger { background: rgba(239, 68, 68, 0.12); color: #dc2626; border: 1px solid rgba(239, 68, 68, 0.22); }
+.reason-pill-warning { background: rgba(245, 158, 11, 0.14); color: #b45309; border: 1px solid rgba(245, 158, 11, 0.24); }
+
 [data-theme="dark"] .role-pill-admin,
 [data-theme="dark"] .act-pill-primary { color: #93c5fd; }
 [data-theme="dark"] .role-pill-manager,
 [data-theme="dark"] .act-pill-info { color: #38bdf8; }
 [data-theme="dark"] .role-pill-rider,
-[data-theme="dark"] .act-pill-warning { color: #fbbf24; }
+[data-theme="dark"] .act-pill-warning,
+[data-theme="dark"] .reason-pill-warning { color: #fbbf24; }
 [data-theme="dark"] .role-pill-user,
 [data-theme="dark"] .act-pill-success { color: #34d399; }
-[data-theme="dark"] .act-pill-danger { color: #f87171; }
+[data-theme="dark"] .act-pill-danger,
+[data-theme="dark"] .reason-pill-danger { color: #f87171; }
 [data-theme="dark"] .role-pill-system { color: #cbd5e1; }
 
 .tabular-nums { font-variant-numeric: tabular-nums; }

@@ -1,6 +1,10 @@
 <?php
 require_once 'includes/header.php';
 
+if (function_exists('sync_all_out_of_stock_product_statuses')) {
+    sync_all_out_of_stock_product_statuses($conn);
+}
+
 // Filter parameter
 $filter = isset($_GET['filter']) ? clean_input($conn, $_GET['filter']) : 'all';
 $search = isset($_GET['search']) ? clean_input($conn, $_GET['search']) : '';

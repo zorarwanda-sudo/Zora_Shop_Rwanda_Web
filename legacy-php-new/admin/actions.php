@@ -439,11 +439,23 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $actor_role_esc = mysqli_real_escape_string($conn, $actor['role']);
         $role_label = ucwords(str_replace('_', ' ', $actor['role']));
 
-        $prev_q = mysqli_query($conn, "SELECT status, order_number FROM orders WHERE id = $order_id LIMIT 1");
+        $prev_q = mysqli_query($conn, "SELECT status, order_number, cancel_reason FROM orders WHERE id = $order_id LIMIT 1");
         $prev_row = $prev_q ? mysqli_fetch_assoc($prev_q) : null;
         $prev_status = $prev_row['status'] ?? '';
+        $prev_cancel_reason = trim((string)($prev_row['cancel_reason'] ?? ''));
         $ord_ref = !empty($prev_row['order_number']) ? $prev_row['order_number'] : ('#' . $order_id);
-        
+        $posted_reason = mb_substr(trim((string)($_POST['cancel_reason'] ?? $_POST['fail_reason'] ?? $_POST['reason'] ?? '')), 0, 255);
+
+        if ($prev_status !== $status && in_array($status, ['Cancelled', 'Declined', 'Failed'], true) && $posted_reason === '' && $prev_cancel_reason === '') {
+            $curr_filter = clean_input($conn, $_POST['current_filter'] ?? 'all');
+            $err_redirect = "orders.php?error=" . urlencode("Please enter a reason before marking Order $ord_ref as $status.");
+            if (!empty($curr_filter) && $curr_filter !== 'all') {
+                $err_redirect .= "&status=" . urlencode($curr_filter);
+            }
+            header("Location: $err_redirect");
+            exit;
+        }
+
         mysqli_query($conn, "UPDATE orders SET status = '$status' WHERE id = $order_id");
         
         // Ensure payments table is synced: recorded for Delivered orders only
@@ -451,31 +463,43 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         
         // Handle manual cancellation restocking and attribution
         if ($status === 'Cancelled') {
-            $cancel_reason_default = mysqli_real_escape_string($conn, 'Cancelled by ' . $role_label . ': ' . $actor['name']);
-            mysqli_query($conn, "UPDATE orders SET cancel_reason = COALESCE(NULLIF(cancel_reason, ''), '$cancel_reason_default'), cancelled_at = COALESCE(cancelled_at, NOW()), cancelled_by = $actor_id_sql, cancelled_by_name = '$actor_name_esc', cancelled_by_role = '$actor_role_esc' WHERE id = $order_id");
+            $effective_reason = $posted_reason !== ''
+                ? $posted_reason
+                : ($prev_cancel_reason !== '' ? $prev_cancel_reason : ('Cancelled by ' . $role_label . ': ' . $actor['name']));
+            $cancel_reason_esc = mysqli_real_escape_string($conn, $effective_reason);
+            mysqli_query($conn, "UPDATE orders SET cancel_reason = " . ($posted_reason !== '' ? "'$cancel_reason_esc'" : "COALESCE(NULLIF(cancel_reason, ''), '$cancel_reason_esc')") . ", cancelled_at = COALESCE(cancelled_at, NOW()), cancelled_by = $actor_id_sql, cancelled_by_name = '$actor_name_esc', cancelled_by_role = '$actor_role_esc' WHERE id = $order_id");
             restock_order_items($conn, $order_id);
             log_activity($conn, 'order_cancelled', "Order #$ord_ref cancelled by {$actor['name']} ({$role_label})", [
                 'entity_type' => 'order',
                 'entity_id' => $order_id,
                 'entity_ref' => (string)$ord_ref,
-                'metadata' => ['previous_status' => $prev_status, 'new_status' => 'Cancelled']
+                'metadata' => ['reason' => $effective_reason, 'previous_status' => $prev_status, 'new_status' => 'Cancelled']
             ]);
         } else {
             if ($status === 'Delivered' && $actor['id'] !== null) {
                 mysqli_query($conn, "UPDATE orders SET delivered_by = COALESCE(delivered_by, $actor_id_sql) WHERE id = $order_id");
+            }
+            $status_meta = ['previous_status' => $prev_status, 'new_status' => $status];
+            if (in_array($status, ['Failed', 'Declined'], true)) {
+                $fail_reason_text = $posted_reason !== ''
+                    ? $posted_reason
+                    : ($prev_cancel_reason !== '' ? $prev_cancel_reason : (($status === 'Failed' ? 'Delivery failed' : 'Order declined') . ' (marked by ' . $actor['name'] . ' - ' . $role_label . ')'));
+                $status_meta['reason'] = $fail_reason_text;
+                $fail_reason_esc = mysqli_real_escape_string($conn, $fail_reason_text);
+                mysqli_query($conn, "UPDATE orders SET cancel_reason = " . ($posted_reason !== '' ? "'$fail_reason_esc'" : "COALESCE(NULLIF(cancel_reason, ''), '$fail_reason_esc')") . " WHERE id = $order_id");
             }
             if ($prev_status !== $status) {
                 log_activity($conn, 'order_status_updated', "Order #$ord_ref status changed from " . ($prev_status ?: 'Unknown') . " to $status by {$actor['name']}", [
                     'entity_type' => 'order',
                     'entity_id' => $order_id,
                     'entity_ref' => (string)$ord_ref,
-                    'metadata' => ['previous_status' => $prev_status, 'new_status' => $status]
+                    'metadata' => $status_meta
                 ]);
             }
         }
         
         // Send Email Notification
-        $order_q = mysqli_query($conn, "SELECT o.order_number, o.user_id, o.guest_email, o.shipping_name, u.email, u.first_name FROM orders o LEFT JOIN users u ON o.user_id = u.id WHERE o.id = $order_id");
+        $order_q = mysqli_query($conn, "SELECT o.order_number, o.user_id, o.guest_email, o.shipping_name, o.cancel_reason, u.email, u.first_name FROM orders o LEFT JOIN users u ON o.user_id = u.id WHERE o.id = $order_id");
         $order_num = $order_id;
         if ($order_q && mysqli_num_rows($order_q) > 0) {
             $order_data = mysqli_fetch_assoc($order_q);
@@ -493,8 +517,23 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $statusColor = '#d97706';
                 $statusBg = '#fef3c7';
                 if (strtolower($status) === 'delivered') { $statusColor = '#16a34a'; $statusBg = '#dcfce7'; }
-                elseif (strtolower($status) === 'cancelled' || strtolower($status) === 'declined') { $statusColor = '#dc2626'; $statusBg = '#fee2e2'; }
+                elseif (in_array(strtolower($status), ['cancelled', 'declined', 'failed'], true)) { $statusColor = '#dc2626'; $statusBg = '#fee2e2'; }
                 elseif (strtolower($status) === 'shipped') { $statusColor = '#0284c7'; $statusBg = '#e0f2fe'; }
+
+                $reason_html = '';
+                if (in_array($status, ['Cancelled', 'Declined', 'Failed'], true) && !empty($order_data['cancel_reason'])) {
+                    $reason_html = "<div style='margin-top: 12px; font-size: 13px; color: #991b1b;'><strong>Reason:</strong> " . htmlspecialchars($order_data['cancel_reason']) . "</div>";
+                }
+
+                $embedded_images = [];
+                $items_rows_html = zora_build_order_email_items_rows($conn, $order_id, $embedded_images);
+                $items_block_html = '';
+                if ($items_rows_html !== '') {
+                    $items_block_html = "<div style='background-color: #f8fafc; border: 1px solid #e2e8f0; border-radius: 12px; padding: 16px 20px; margin: 20px 0;'>
+                        <div style='font-weight: 700; font-size: 14px; color: #0f172a; padding-bottom: 10px; margin-bottom: 10px; border-bottom: 1px solid #e2e8f0;'>Ordered Products</div>
+                        <table width='100%' cellpadding='0' cellspacing='0' style='border-collapse: collapse; font-size: 14px;'>{$items_rows_html}</table>
+                    </div>";
+                }
 
                 $status_body = "<p>The status of your order <strong>#" . htmlspecialchars($order_num) . "</strong> has been updated.</p>
                 <div style='background-color: #f8fafc; border: 1px solid #e2e8f0; border-radius: 12px; padding: 25px 20px; text-align: center; margin: 25px 0;'>
@@ -502,11 +541,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     <div style='display: inline-block; background-color: {$statusBg}; color: {$statusColor}; font-size: 20px; font-weight: 800; padding: 8px 24px; border-radius: 50px; letter-spacing: 0.5px;'>
                         " . strtoupper(htmlspecialchars($status)) . "
                     </div>
+                    {$reason_html}
                 </div>
+                {$items_block_html}
                 <p>You can follow the live delivery progress and view all order details anytime using the tracking link below:</p>";
 
                 $html = build_branded_email_template("Order Status Update #" . $order_num, $name, $status_body, "Track Live Status", $track_link);
-                sendMail($to, $name, $subject, $html);
+                sendMail($to, $name, $subject, $html, $embedded_images);
             }
         }
         
@@ -899,6 +940,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
         $discount_expiry = $normalized_expiry !== null ? "'" . clean_input($conn, $normalized_expiry) . "'" : 'NULL';
         $stock = (int)$_POST['stock'];
+        $status = $stock <= 0 ? 'draft' : 'active';
         $cat_id = (int)$_POST['category_id'];
         $desc = mysqli_real_escape_string($conn, trim($_POST['description']));
         $tags = clean_input($conn, $_POST['tags'] ?? '');
@@ -907,16 +949,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $created_by = (int)($_SESSION['user_id'] ?? 0);
         $created_by_sql = $created_by > 0 ? $created_by : 'NULL';
         
-        mysqli_query($conn, "INSERT INTO products (category_id, name, brand, sku, description, price, discount_price, discount_expiry, stock, image, tags, created_by) VALUES ($cat_id, '$name', '$brand', '$sku', '$desc', $price, $discount_price, $discount_expiry, $stock, '$image', '$tags', $created_by_sql)");
+        mysqli_query($conn, "INSERT INTO products (category_id, name, brand, sku, description, price, discount_price, discount_expiry, stock, image, tags, status, created_by) VALUES ($cat_id, '$name', '$brand', '$sku', '$desc', $price, $discount_price, $discount_expiry, $stock, '$image', '$tags', '$status', $created_by_sql)");
         $product_id = mysqli_insert_id($conn);
         
-        // Notify authorized customers about active products for three days.
-        $msg_new = mysqli_real_escape_string($conn, "New Arrival: " . $name . " is now available!");
-        $link_new = product_url((int) $product_id);
-        mysqli_query($conn, "INSERT INTO user_notifications (message, link, expires_at) VALUES ('$msg_new', '$link_new', DATE_ADD(NOW(), INTERVAL 3 DAY))");
+        // Notify authorized customers only for active products with stock.
+        if ($status === 'active') {
+            $msg_new = mysqli_real_escape_string($conn, "New Arrival: " . $name . " is now available!");
+            $link_new = product_url((int) $product_id);
+            mysqli_query($conn, "INSERT INTO user_notifications (message, link, expires_at) VALUES ('$msg_new', '$link_new', DATE_ADD(NOW(), INTERVAL 3 DAY))");
+        }
         
         if ($discount_price !== 'NULL' && (float)$discount_price > 0) {
-            sync_product_discount_notification($conn, $product_id, $name, 'active', (float)$discount_price, $normalized_expiry, true);
+            sync_product_discount_notification($conn, $product_id, $name, $status, (float)$discount_price, $normalized_expiry, true);
             trigger_async_discount_mail($product_id, (float)$discount_price);
         }
 
@@ -938,6 +982,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
         $discount_expiry = $normalized_expiry !== null ? "'" . clean_input($conn, $normalized_expiry) . "'" : 'NULL';
         $stock = (int)$_POST['stock'];
+        $status = $stock <= 0 ? 'draft' : null;
         $cat_id = (int)$_POST['category_id'];
         $desc = mysqli_real_escape_string($conn, trim($_POST['description']));
         $tags = clean_input($conn, $_POST['tags'] ?? '');
@@ -964,10 +1009,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $old_discount = $old_row ? (float)$old_row['discount_price'] : 0;
         $prod_image = $old_row ? $old_row['image'] : 'default_product.jpg';
         
-        mysqli_query($conn, "UPDATE products SET category_id=$cat_id, name='$name', brand='$brand', sku='$sku', description='$desc', price=$price, discount_price=$discount_price, discount_expiry=$discount_expiry, stock=$stock, tags='$tags' $imageUpdate WHERE id=$product_id");
+        $statusUpdate = $status !== null ? ", status='draft'" : "";
+        mysqli_query($conn, "UPDATE products SET category_id=$cat_id, name='$name', brand='$brand', sku='$sku', description='$desc', price=$price, discount_price=$discount_price, discount_expiry=$discount_expiry, stock=$stock, tags='$tags' $statusUpdate $imageUpdate WHERE id=$product_id");
         
         if ($discount_price !== 'NULL' && (float)$discount_price > 0 && (float)$discount_price != $old_discount) {
-            sync_product_discount_notification($conn, $product_id, $name, 'active', (float)$discount_price, $normalized_expiry, true);
+            sync_product_discount_notification($conn, $product_id, $name, $status ?? 'active', (float)$discount_price, $normalized_expiry, true);
             trigger_async_discount_mail($product_id, (float)$discount_price);
         } elseif ($discount_price === 'NULL' || (float)$discount_price == 0) {
             sync_product_discount_notification($conn, $product_id, $name, 'active', null, null, false);
@@ -995,8 +1041,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if ($action === 'mark_out_of_stock') {
         $product_id = (int)($_POST['product_id'] ?? 0);
         if ($product_id > 0) {
-            mysqli_query($conn, "UPDATE products SET stock = 0, base_stock = 0 WHERE id = $product_id");
+            mysqli_query($conn, "UPDATE products SET stock = 0, base_stock = 0, status = 'draft' WHERE id = $product_id");
             mysqli_query($conn, "UPDATE product_images SET stock = 0 WHERE product_id = $product_id AND is_gallery = 0");
+            mysqli_query($conn, "UPDATE product_inventory SET stock = 0 WHERE product_id = $product_id");
             log_activity($conn, 'product_out_of_stock', "Marked product #$product_id as out of stock", [
                 'entity_type' => 'product',
                 'entity_id' => $product_id,
@@ -1392,7 +1439,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $sum_var_q = mysqli_query($conn, "SELECT SUM(COALESCE(stock, 0)) as total_var_stock FROM product_images WHERE product_id = $product_id AND is_gallery = 0");
         $total_var_stock = (int)(mysqli_fetch_assoc($sum_var_q)['total_var_stock'] ?? 0);
         $combined_stock = $stock + $total_var_stock;
-        mysqli_query($conn, "UPDATE products SET stock = $combined_stock, base_stock = $stock WHERE id = $product_id");
+        if ($combined_stock <= 0) {
+            $status = 'draft';
+        }
+        mysqli_query($conn, "UPDATE products SET stock = $combined_stock, base_stock = $stock, status = '$status' WHERE id = $product_id");
         log_activity($conn, 'product_added', "Added product '$name' (#$product_id)", [
             'entity_type' => 'product',
             'entity_id' => $product_id,
@@ -2104,7 +2154,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $sum_var_q = mysqli_query($conn, "SELECT SUM(COALESCE(stock, 0)) as total_var_stock FROM product_images WHERE product_id = $product_id AND is_gallery = 0");
         $total_var_stock = (int)(mysqli_fetch_assoc($sum_var_q)['total_var_stock'] ?? 0);
         $combined_stock = $stock + $total_var_stock;
-        mysqli_query($conn, "UPDATE products SET stock = $combined_stock, base_stock = $stock WHERE id = $product_id");
+        if ($combined_stock <= 0) {
+            $status = 'draft';
+        }
+        mysqli_query($conn, "UPDATE products SET stock = $combined_stock, base_stock = $stock, status = '$status' WHERE id = $product_id");
         log_activity($conn, 'product_updated', "Updated product '$name' (#$product_id)", [
             'entity_type' => 'product',
             'entity_id' => $product_id,
@@ -2334,7 +2387,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         // Recalculate total product stock
         $sum_query = mysqli_query($conn, "SELECT SUM(stock) as total_stock FROM product_inventory WHERE product_id = $product_id");
         $total_stock = (int)mysqli_fetch_assoc($sum_query)['total_stock'];
-        mysqli_query($conn, "UPDATE products SET stock = $total_stock WHERE id = $product_id");
+        $statusUpdate = $total_stock <= 0 ? ", status = 'draft'" : "";
+        mysqli_query($conn, "UPDATE products SET stock = $total_stock$statusUpdate WHERE id = $product_id");
         
         header("Location: edit_product.php?code=" . urlencode(encode_id($product_id)) . "&msg=" . urlencode("Stock updated successfully."));
         exit;
@@ -2408,7 +2462,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     if ($stock_res && $stk_row = mysqli_fetch_assoc($stock_res)) {
                         if ($stk_row['t_stock'] !== null) {
                             $t_stock = (int)$stk_row['t_stock'];
-                            mysqli_query($conn, "UPDATE products SET stock = $t_stock WHERE id = $product_id");
+                            $variation_status = $t_stock <= 0 ? ", status = 'draft'" : "";
+                            mysqli_query($conn, "UPDATE products SET stock = $t_stock$variation_status WHERE id = $product_id");
                         }
                     }
                 }
@@ -2461,7 +2516,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $stock_res = mysqli_query($conn, "SELECT SUM(COALESCE(stock, 0)) as t_stock FROM product_images WHERE product_id = $product_id AND is_gallery = 0");
         $t_stock = (int)(mysqli_fetch_assoc($stock_res)['t_stock'] ?? 0);
         $combined_stock = $b_stock + $t_stock;
-        mysqli_query($conn, "UPDATE products SET stock = $combined_stock WHERE id = $product_id");
+        $combined_status = $combined_stock <= 0 ? ", status = 'draft'" : "";
+        mysqli_query($conn, "UPDATE products SET stock = $combined_stock$combined_status WHERE id = $product_id");
 
         header("Location: edit_product.php?code=" . urlencode(encode_id($product_id)) . "&msg=" . urlencode("Variation deleted."));
         exit;
@@ -2497,7 +2553,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $stock_res = mysqli_query($conn, "SELECT SUM(COALESCE(stock, 0)) as t_stock FROM product_images WHERE product_id = $product_id AND is_gallery = 0");
         $t_stock = (int)(mysqli_fetch_assoc($stock_res)['t_stock'] ?? 0);
         $combined_stock = $b_stock + $t_stock;
-        mysqli_query($conn, "UPDATE products SET stock = $combined_stock WHERE id = $product_id");
+        $combined_status = $combined_stock <= 0 ? ", status = 'draft'" : "";
+        mysqli_query($conn, "UPDATE products SET stock = $combined_stock$combined_status WHERE id = $product_id");
 
         header("Location: edit_product.php?code=" . urlencode(encode_id($product_id)) . "&msg=" . urlencode("Stock updated successfully."));
         exit;
@@ -2508,7 +2565,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if ($action === 'update_stock') {
         $product_id = (int)$_POST['product_id'];
         $stock = (int)$_POST['stock'];
-        mysqli_query($conn, "UPDATE products SET stock = $stock WHERE id = $product_id");
+        $statusUpdate = $stock <= 0 ? ", status = 'draft'" : "";
+        mysqli_query($conn, "UPDATE products SET stock = $stock$statusUpdate WHERE id = $product_id");
         echo "Success";
         exit;
     }

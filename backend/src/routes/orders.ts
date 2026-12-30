@@ -9,12 +9,13 @@ import {
   assignOrderRider,
   softDeleteOrder,
   removeOrderFromUserHistory,
+  clearUserOrderHistory,
   restoreOrder,
   permanentDeleteOrder,
 } from '../db/db';
 import { getSessionUser } from '../utils/sessions';
 import { OrderValidationError, pgCancelOrder, pgLogActivity, pgUpdatePendingOrderLocation } from '../db/postgres-db';
-import { isDatabaseConfigured } from '../db/postgres';
+import { isDatabaseConfigured, query } from '../db/postgres';
 import { sendOrderConfirmationEmail, sendOrderStatusEmail } from '../utils/mailer';
 import type { OrderStatus } from '../types';
 
@@ -33,6 +34,43 @@ const orderStatuses: readonly OrderStatus[] = [
 
 function isOrderStatus(value: unknown): value is OrderStatus {
   return typeof value === 'string' && orderStatuses.some(status => status === value);
+}
+
+async function dispatchOrderStatusEmail(
+  orderFallback: any,
+  extras: { status?: string; reason?: string; updatedBy?: string } = {}
+) {
+  try {
+    const fullOrder = (await getOrderByNumber(orderFallback.order_number)) || orderFallback;
+    await sendOrderStatusEmail({
+      order_number: fullOrder.order_number,
+      customer_name: fullOrder.customer_name,
+      customer_email: fullOrder.customer_email,
+      customer_phone: fullOrder.customer_phone,
+      status: extras.status || fullOrder.status,
+      total_amount: fullOrder.total_amount,
+      subtotal: fullOrder.subtotal,
+      delivery_fee: fullOrder.delivery_fee ?? fullOrder.shipping_fee,
+      shipping_fee: fullOrder.shipping_fee,
+      discount_amount: fullOrder.discount_amount,
+      coupon_code: fullOrder.coupon_code,
+      shipping_address: fullOrder.shipping_address,
+      shipping_gate: fullOrder.shipping_gate,
+      shipping_method: fullOrder.shipping_method,
+      payment_method: fullOrder.payment_method,
+      payment_status: fullOrder.payment_status,
+      order_notes: fullOrder.order_notes,
+      cancel_reason: fullOrder.cancel_reason,
+      cancelled_by_name: fullOrder.cancelled_by_name,
+      cancelled_by_role: fullOrder.cancelled_by_role,
+      reason: extras.reason || fullOrder.cancel_reason || undefined,
+      updated_by: extras.updatedBy,
+      created_at: fullOrder.created_at,
+      items: fullOrder.items,
+    });
+  } catch (mailErr) {
+    console.error('Order status email failed:', mailErr);
+  }
 }
 
 // GET /api/orders
@@ -71,6 +109,25 @@ router.get('/', async (req: Request, res: Response) => {
   }
 });
 
+// POST /api/orders/clear-history (hides finished orders on customer side only — never affects Admin panel)
+router.post('/clear-history', async (req: Request, res: Response) => {
+  try {
+    const user = await getSessionUser(req);
+    if (!user) {
+      return res.status(401).json({ status: 'error', message: 'Sign in to clear your order history.' });
+    }
+    if (user.role !== 'user') {
+      return res.status(403).json({ status: 'error', message: 'Only customers can clear their order history view.' });
+    }
+
+    const clearedCount = await clearUserOrderHistory(user.id);
+    return res.json({ status: 'success', clearedCount });
+  } catch (error) {
+    console.error('Customer order history clear failed:', error);
+    return res.status(500).json({ status: 'error', message: 'Unable to clear your order history.' });
+  }
+});
+
 // POST /api/orders/:id/remove-from-history
 router.post('/:id/remove-from-history', async (req: Request, res: Response) => {
   try {
@@ -89,8 +146,8 @@ router.post('/:id/remove-from-history', async (req: Request, res: Response) => {
 
     const orders = await getOrders({ userId: user.id });
     const order = orders.find(item => item.id === orderId);
-    if (!order || !['Delivered', 'Cancelled'].includes(order.status)) {
-      return res.status(400).json({ status: 'error', message: 'Only delivered or cancelled orders can be removed from history.' });
+    if (!order || !['Delivered', 'Cancelled', 'Declined', 'Failed'].includes(order.status)) {
+      return res.status(400).json({ status: 'error', message: 'Only completed, cancelled, declined, or failed orders can be removed from history.' });
     }
 
     const removed = await removeOrderFromUserHistory(orderId, user.id);
@@ -150,13 +207,34 @@ router.post('/', async (req: Request, res: Response) => {
       payment_status: 'Pending',
       user_id: user?.id ?? null,
     });
-    void sendOrderConfirmationEmail({
-      order_number: order.order_number,
-      customer_name: order.customer_name,
-      customer_email: order.customer_email,
-      total_amount: order.total_amount,
-      shipping_address: order.shipping_address,
-    });
+    void (async () => {
+      try {
+        const fullOrder = (await getOrderByNumber(order.order_number)) || order;
+        await sendOrderConfirmationEmail({
+          order_number: fullOrder.order_number,
+          customer_name: fullOrder.customer_name,
+          customer_email: fullOrder.customer_email,
+          customer_phone: fullOrder.customer_phone,
+          status: fullOrder.status,
+          total_amount: fullOrder.total_amount,
+          subtotal: fullOrder.subtotal,
+          delivery_fee: fullOrder.delivery_fee ?? fullOrder.shipping_fee,
+          shipping_fee: fullOrder.shipping_fee,
+          discount_amount: fullOrder.discount_amount,
+          coupon_code: fullOrder.coupon_code,
+          shipping_address: fullOrder.shipping_address,
+          shipping_gate: fullOrder.shipping_gate,
+          shipping_method: fullOrder.shipping_method,
+          payment_method: fullOrder.payment_method,
+          payment_status: fullOrder.payment_status,
+          order_notes: fullOrder.order_notes,
+          created_at: fullOrder.created_at,
+          items: fullOrder.items,
+        });
+      } catch (mailErr) {
+        console.error('Order confirmation email failed:', mailErr);
+      }
+    })();
     return res.status(201).json({ status: 'success', order });
   } catch (error) {
     console.error('Order creation failed:', error);
@@ -186,6 +264,12 @@ async function handleOrderUpdate(req: Request, res: Response, orderId: number, b
         return res.status(400).json({ status: 'error', message: 'Only ready or failed deliveries can be started.' });
       }
       const updated = await updateOrderStatus(orderId, 'Shipped');
+      if (updated?.customer_email) {
+        void dispatchOrderStatusEmail(updated, {
+          status: 'Shipped',
+          updatedBy: `${user.first_name} ${user.last_name}`.trim() || 'Rider',
+        });
+      }
       return res.json({ status: 'success', order: updated });
     }
 
@@ -201,6 +285,12 @@ async function handleOrderUpdate(req: Request, res: Response, orderId: number, b
       if (!updated) {
         return res.status(409).json({ status: 'error', message: 'This delivery is no longer available for approval.' });
       }
+      if (updated.customer_email) {
+        void dispatchOrderStatusEmail(updated, {
+          status: 'Delivery Requested',
+          updatedBy: `${user.first_name} ${user.last_name}`.trim() || 'Rider',
+        });
+      }
       return res.json({ status: 'success', order: updated });
     }
 
@@ -212,11 +302,35 @@ async function handleOrderUpdate(req: Request, res: Response, orderId: number, b
       if (!reason) {
         return res.status(400).json({ status: 'error', message: 'A delivery issue reason is required.' });
       }
+      const riderName = `${user.first_name} ${user.last_name}`.trim() || 'Rider';
       const notes = [
         assignedOrder.order_notes?.trim(),
         `[Rider Note: ${reason}]`,
       ].filter(Boolean).join('\n');
-      const updated = await updateOrderStatus(orderId, 'Failed', notes);
+      const updated = await updateOrderStatus(orderId, 'Failed', notes, {
+        reason,
+        actor: { id: user.id, name: riderName, role: user.role },
+      });
+      if (isDatabaseConfigured() && updated) {
+        await pgLogActivity({
+          actor_id: user.id,
+          actor_name: riderName,
+          actor_role: user.role,
+          action_type: 'rider_delivery_failed',
+          entity_type: 'order',
+          entity_id: orderId,
+          entity_ref: updated.order_number,
+          description: `Marked order ${updated.order_number} as Failed: ${reason}`,
+          ip_address: req.ip,
+        });
+      }
+      if (updated?.customer_email) {
+        void dispatchOrderStatusEmail(updated, {
+          status: 'Failed',
+          reason,
+          updatedBy: `${riderName} (rider)`,
+        });
+      }
       return res.json({ status: 'success', order: updated });
     }
 
@@ -237,18 +351,64 @@ async function handleOrderUpdate(req: Request, res: Response, orderId: number, b
   }
 
   if (isOrderStatus(payload.status)) {
+    const requiresReason = ['Cancelled', 'Failed', 'Declined'].includes(payload.status);
+    const rawReason =
+      typeof payload.reason === 'string'
+        ? payload.reason
+        : typeof payload.cancel_reason === 'string'
+          ? payload.cancel_reason
+          : '';
+    const reason = rawReason.trim().slice(0, 500);
+
+    if (requiresReason && !reason) {
+      return res.status(400).json({
+        status: 'error',
+        message: `Please provide a reason for setting this order to ${payload.status}.`,
+      });
+    }
+
+    const actor = {
+      id: user.id,
+      name: `${user.first_name} ${user.last_name}`.trim() || 'Admin',
+      role: user.role,
+    };
+
     const updated = await updateOrderStatus(
       orderId,
       payload.status,
-      typeof payload.order_notes === 'string' ? payload.order_notes : undefined
+      typeof payload.order_notes === 'string' ? payload.order_notes : undefined,
+      requiresReason ? { reason, actor } : undefined
     );
+
+    if (isDatabaseConfigured() && updated && requiresReason) {
+      const actionType =
+        payload.status === 'Cancelled'
+          ? 'cancel_order'
+          : payload.status === 'Failed'
+            ? 'rider_delivery_failed'
+            : 'order_status_updated';
+      await pgLogActivity({
+        actor_id: user.id,
+        actor_name: actor.name,
+        actor_role: actor.role,
+        action_type: actionType,
+        entity_type: 'order',
+        entity_id: orderId,
+        entity_ref: updated.order_number,
+        description: `Changed order ${updated.order_number} to ${payload.status}: ${reason}`,
+        ip_address: req.ip,
+      });
+    }
+
     if (updated?.customer_email) {
-      void sendOrderStatusEmail({
-        order_number: updated.order_number,
-        customer_name: updated.customer_name,
-        customer_email: updated.customer_email,
+      void dispatchOrderStatusEmail(updated, {
         status: updated.status,
-        reason: typeof payload.order_notes === 'string' ? payload.order_notes : undefined,
+        reason: requiresReason
+          ? reason
+          : typeof payload.order_notes === 'string'
+            ? payload.order_notes
+            : undefined,
+        updatedBy: `${actor.name} (${actor.role})`,
       });
     }
     return res.json({ status: 'success', order: updated });
@@ -268,9 +428,10 @@ router.post('/:id/cancel', async (req: Request, res: Response) => {
     if (!user) {
       return res.status(401).json({ status: 'error', message: 'Sign in to cancel an order.' });
     }
-    const reason = typeof req.body?.reason === 'string' && req.body.reason.trim()
-      ? req.body.reason.trim().slice(0, 250)
-      : 'Cancelled by user';
+    const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim().slice(0, 500) : '';
+    if (!reason) {
+      return res.status(400).json({ status: 'error', message: 'Please provide a reason for cancelling this order.' });
+    }
 
     if (user.role === 'user') {
       const myOrders = await getOrders({ userId: user.id });
@@ -308,12 +469,10 @@ router.post('/:id/cancel', async (req: Request, res: Response) => {
     }
 
     if (updated?.customer_email) {
-      void sendOrderStatusEmail({
-        order_number: updated.order_number,
-        customer_name: updated.customer_name,
-        customer_email: updated.customer_email,
+      void dispatchOrderStatusEmail(updated, {
         status: 'Cancelled',
         reason,
+        updatedBy: `${user.first_name} ${user.last_name}`.trim() + ` (${user.role})`,
       });
     }
 
@@ -350,6 +509,34 @@ router.post('/:id/location', async (req: Request, res: Response) => {
     }
     console.error('Pending order location update failed:', error);
     return res.status(500).json({ status: 'error', message: 'Unable to update the delivery location.' });
+  }
+});
+
+// GET /api/orders/track?query=...
+router.get('/track', async (req: Request, res: Response) => {
+  try {
+    const q = String(req.query.query || req.query.order_number || req.query.phone || '').trim();
+    if (!q) {
+      return res.status(400).json({ status: 'error', message: 'Order number or phone is required.' });
+    }
+    const byNum = await getOrderByNumber(q);
+    if (byNum) return res.json({ status: 'success', order: byNum });
+
+    if (isDatabaseConfigured()) {
+      const oRes = await query(
+        `SELECT order_number FROM orders
+         WHERE deleted_at IS NULL AND shipping_phone = $1
+         ORDER BY id DESC LIMIT 1`,
+        [q]
+      );
+      if (oRes.rows[0]?.order_number) {
+        const ord = await getOrderByNumber(oRes.rows[0].order_number);
+        if (ord) return res.json({ status: 'success', order: ord });
+      }
+    }
+    return res.status(404).json({ status: 'error', message: 'No order found matching that number or phone.' });
+  } catch (err: any) {
+    return res.status(500).json({ status: 'error', message: err.message });
   }
 });
 

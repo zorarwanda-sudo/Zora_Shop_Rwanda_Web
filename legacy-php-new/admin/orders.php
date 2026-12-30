@@ -311,6 +311,32 @@ document.addEventListener("DOMContentLoaded", function() { toggleOrderSettings()
     color: var(--text);
 }
 
+.orders-table-wrapper:has(.admin-custom-select.is-open) {
+    overflow: visible !important;
+}
+
+.orders-table-wrapper .order-rider-select,
+.orders-table-wrapper .order-status-select {
+    min-width: 0;
+}
+
+.orders-table-wrapper .admin-custom-select {
+    position: relative;
+    z-index: 100;
+}
+
+.orders-table-wrapper .admin-custom-select.is-open {
+    z-index: 100000 !important;
+}
+
+.orders-table-wrapper .admin-custom-select-menu {
+    top: auto;
+    bottom: calc(100% + 5px);
+    z-index: 100001;
+    min-width: 180px;
+    max-height: 220px;
+}
+
 .order-action-cell {
     display: inline-flex;
     align-items: center;
@@ -660,8 +686,8 @@ document.addEventListener("DOMContentLoaded", function() { toggleOrderSettings()
             </td>
             <?php if ($show_deadline): ?>
             <td data-label="Deadline">
-                <?php if (in_array($o['status'], ['Cancelled', 'Auto-Cancelled', 'Declined'])): ?>
-                    <span class="text-danger fw-bold d-block">Cancelled</span>
+                <?php if (in_array($o['status'], ['Cancelled', 'Auto-Cancelled', 'Declined', 'Failed'])): ?>
+                    <span class="text-danger fw-bold d-block"><?= htmlspecialchars($o['status']) ?></span>
                     <small class="text-muted d-block" style="font-size: 0.75rem;"><?= !empty($o['cancelled_at']) ? date('M d, H:i', strtotime($o['cancelled_at'])) : date('M d, H:i', strtotime($o['created_at'])) ?></small>
                     <?php if (!empty($o['cancel_reason'])): ?>
                         <span class="badge bg-danger-subtle text-danger border border-danger-subtle mt-1 text-wrap text-start" style="font-size: 0.7rem; max-width: 140px; font-weight: 500;" title="<?= htmlspecialchars($o['cancel_reason']) ?>">
@@ -682,7 +708,8 @@ document.addEventListener("DOMContentLoaded", function() { toggleOrderSettings()
                         <input type="hidden" name="action" value="update_order">
                         <input type="hidden" name="order_id" value="<?= $o['id'] ?>">
                         <input type="hidden" name="current_filter" value="<?= htmlspecialchars($current_status) ?>">
-                        <select name="status" class="form-select form-select-sm order-status-select" onchange="this.form.submit()">
+                        <input type="hidden" name="cancel_reason" value="">
+                        <select name="status" class="form-select form-select-sm order-status-select" data-prev-status="<?= htmlspecialchars($o['status'], ENT_QUOTES, 'UTF-8') ?>" data-order-ref="<?= htmlspecialchars(!empty($o['order_number']) ? $o['order_number'] : ('#' . $o['id']), ENT_QUOTES, 'UTF-8') ?>" onchange="handleAdminOrderStatusChange(this)">
                             <option <?= $o['status']=='Pending'?'selected':'' ?>>Pending</option>
                             <option <?= $o['status']=='Processing'?'selected':'' ?>>Processing</option>
                             <option <?= $o['status']=='Shipped'?'selected':'' ?>>Shipped</option>
@@ -834,15 +861,17 @@ function viewOrder(items, order) {
     let crEl = document.getElementById('vo_cancel_reason');
     let crCont = document.getElementById('vo_cancel_reason_container');
     if (crEl && crCont) {
-        if ((order.cancel_reason || order.cancelled_by_name || order.cancel_fname) && (order.status === 'Cancelled' || order.status === 'Auto-Cancelled')) {
+        if ((order.cancel_reason || order.cancelled_by_name || order.cancel_fname) && ['Cancelled', 'Auto-Cancelled', 'Declined', 'Failed'].includes(order.status)) {
             let cancelActor = ((order.cancel_fname || '') + ' ' + (order.cancel_lname || '')).trim() || (order.cancelled_by_name || '');
             let cancelRole = order.cancel_user_role || order.cancelled_by_role || '';
             let roleTag = cancelRole === 'user' ? 'Customer' : (cancelRole ? cancelRole.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase()) : '');
             let textParts = [];
-            if (cancelActor) textParts.push('Cancelled by: ' + cancelActor + (roleTag ? ' (' + roleTag + ')' : ''));
+            if (cancelActor && (order.status === 'Cancelled' || order.status === 'Auto-Cancelled')) {
+                textParts.push('Cancelled by: ' + cancelActor + (roleTag ? ' (' + roleTag + ')' : ''));
+            }
             if (order.cancel_reason) textParts.push(order.cancel_reason);
             crEl.innerText = textParts.join(' — ');
-            crCont.style.display = 'block';
+            crCont.style.display = textParts.length ? 'block' : 'none';
         } else {
             crCont.style.display = 'none';
         }
@@ -964,5 +993,196 @@ document.getElementById('orderSearchInput')?.addEventListener('input', function(
 .order-status-filter-card .order-search-input { height: 36px !important; border-radius: 9px !important; }
 @media (max-width: 767px) { .global-order-control form > div, .global-order-control form > div:last-child { flex: 1 1 100%; margin-left: 0; } }
 </style>
+
+<!-- Admin Order Cancel / Decline / Fail Reason Modal -->
+<div class="modal fade" id="adminOrderReasonModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content border-0 shadow-lg rounded-4 overflow-hidden" style="background: var(--card); color: var(--text);">
+            <div class="modal-header bg-danger text-white border-0 py-3 px-4" id="adminOrderReasonHeader">
+                <h5 class="modal-title fw-bold mb-0">
+                    <i class="fas fa-exclamation-circle me-2"></i>
+                    <span id="adminOrderReasonTitle">Reason Required</span>
+                    <span id="adminOrderReasonOrderRef" class="font-monospace ms-1 opacity-75"></span>
+                </h5>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <form id="adminOrderReasonForm">
+                <div class="modal-body p-4">
+                    <p class="text-muted small mb-2" id="adminOrderReasonPrompt">Please enter the reason before updating this order status.</p>
+                    <div class="d-flex flex-wrap gap-2 mb-3" id="adminOrderReasonPresets"></div>
+                    <label for="adminOrderReasonText" class="form-label fw-semibold small">Reason <span class="text-danger">*</span></label>
+                    <textarea id="adminOrderReasonText" class="form-control" rows="3" maxlength="255" required placeholder="Type why this order is being cancelled, declined, or marked failed..." style="background: var(--bg2); color: var(--text); border-color: var(--border);"></textarea>
+                    <div id="adminOrderReasonErr" class="text-danger small mt-1 d-none">Please provide a reason before continuing.</div>
+                </div>
+                <div class="modal-footer py-2 px-4" style="background: var(--bg2); border-top: 1px solid var(--border);">
+                    <button type="button" class="btn btn-outline-secondary rounded-pill px-4" data-bs-dismiss="modal">Keep Current Status</button>
+                    <button type="submit" class="btn btn-danger rounded-pill px-4 fw-semibold" id="adminOrderReasonSubmitBtn">Save &amp; Update Order</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+<script>
+(function() {
+    let pendingStatusSelect = null;
+    let reasonSubmitted = false;
+
+    const reasonPresetMap = {
+        Cancelled: [
+            'Customer requested cancellation',
+            'Item out of stock',
+            'Duplicate order',
+            'Payment not received in time'
+        ],
+        Declined: [
+            'Payment verification failed',
+            'Invalid / incomplete order details',
+            'Outside delivery coverage area',
+            'Suspected fraudulent order'
+        ],
+        Failed: [
+            'Customer phone unreachable',
+            'Customer refused delivery',
+            'Incorrect delivery address',
+            'Delivery delayed / logistical issue'
+        ]
+    };
+
+    function revertPendingSelect() {
+        if (!pendingStatusSelect) return;
+        const prev = pendingStatusSelect.dataset.prevStatus || '';
+        if (prev && pendingStatusSelect.value !== prev) {
+            pendingStatusSelect.dataset.reverting = '1';
+            pendingStatusSelect.value = prev;
+            pendingStatusSelect.dispatchEvent(new Event('change', { bubbles: false }));
+        }
+        pendingStatusSelect = null;
+    }
+
+    window.handleAdminOrderStatusChange = function(select) {
+        if (!select) return;
+        if (select.dataset.reverting === '1') {
+            delete select.dataset.reverting;
+            return;
+        }
+        const newStatus = select.value;
+        const prevStatus = select.dataset.prevStatus || '';
+        if (!['Cancelled', 'Declined', 'Failed'].includes(newStatus)) {
+            select.form.submit();
+            return;
+        }
+        if (newStatus === prevStatus) {
+            return;
+        }
+
+        pendingStatusSelect = select;
+        reasonSubmitted = false;
+
+        const modalEl = document.getElementById('adminOrderReasonModal');
+        const headerEl = document.getElementById('adminOrderReasonHeader');
+        const titleEl = document.getElementById('adminOrderReasonTitle');
+        const refEl = document.getElementById('adminOrderReasonOrderRef');
+        const promptEl = document.getElementById('adminOrderReasonPrompt');
+        const presetsEl = document.getElementById('adminOrderReasonPresets');
+        const textEl = document.getElementById('adminOrderReasonText');
+        const errEl = document.getElementById('adminOrderReasonErr');
+        const submitBtn = document.getElementById('adminOrderReasonSubmitBtn');
+
+        const isFailed = newStatus === 'Failed';
+        if (headerEl) {
+            headerEl.className = 'modal-header border-0 py-3 px-4 ' + (isFailed ? 'bg-warning text-dark' : 'bg-danger text-white');
+            const closeBtn = headerEl.querySelector('.btn-close');
+            if (closeBtn) closeBtn.classList.toggle('btn-close-white', !isFailed);
+        }
+        if (submitBtn) {
+            submitBtn.className = 'btn rounded-pill px-4 fw-semibold ' + (isFailed ? 'btn-warning text-dark' : 'btn-danger');
+            submitBtn.textContent = 'Confirm ' + newStatus;
+        }
+        if (titleEl) titleEl.textContent = 'Reason for ' + newStatus + ' Order';
+        if (refEl) refEl.textContent = select.dataset.orderRef || '';
+        if (promptEl) promptEl.textContent = 'Please state why Order ' + (select.dataset.orderRef || '') + ' is being marked as ' + newStatus + ':';
+
+        if (presetsEl) {
+            presetsEl.innerHTML = '';
+            (reasonPresetMap[newStatus] || []).forEach(function(presetText) {
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                btn.className = 'btn btn-sm btn-outline-secondary rounded-pill px-3';
+                btn.style.fontSize = '0.76rem';
+                btn.textContent = presetText;
+                btn.addEventListener('click', function() {
+                    if (textEl) {
+                        textEl.value = presetText;
+                        textEl.focus();
+                    }
+                    if (errEl) errEl.classList.add('d-none');
+                    presetsEl.querySelectorAll('button').forEach(function(other) {
+                        const active = other === btn;
+                        other.classList.toggle('btn-danger', active && !isFailed);
+                        other.classList.toggle('btn-warning', active && isFailed);
+                        other.classList.toggle('text-white', active && !isFailed);
+                        other.classList.toggle('btn-outline-secondary', !active);
+                    });
+                });
+                presetsEl.appendChild(btn);
+            });
+        }
+
+        if (textEl) textEl.value = '';
+        if (errEl) errEl.classList.add('d-none');
+
+        if (modalEl) {
+            bootstrap.Modal.getOrCreateInstance(modalEl).show();
+            setTimeout(function() { if (textEl) textEl.focus(); }, 250);
+        }
+    };
+
+    document.addEventListener('DOMContentLoaded', function() {
+        const modalEl = document.getElementById('adminOrderReasonModal');
+        const reasonForm = document.getElementById('adminOrderReasonForm');
+        const textEl = document.getElementById('adminOrderReasonText');
+        const errEl = document.getElementById('adminOrderReasonErr');
+
+        if (modalEl) {
+            modalEl.addEventListener('hidden.bs.modal', function() {
+                if (!reasonSubmitted) {
+                    revertPendingSelect();
+                }
+            });
+        }
+
+        if (reasonForm) {
+            reasonForm.addEventListener('submit', function(e) {
+                e.preventDefault();
+                const reasonVal = textEl ? textEl.value.trim() : '';
+                if (!reasonVal) {
+                    if (errEl) errEl.classList.remove('d-none');
+                    if (textEl) textEl.focus();
+                    return;
+                }
+                if (errEl) errEl.classList.add('d-none');
+                if (!pendingStatusSelect || !pendingStatusSelect.form) return;
+
+                let hiddenReason = pendingStatusSelect.form.querySelector('input[name="cancel_reason"]');
+                if (!hiddenReason) {
+                    hiddenReason = document.createElement('input');
+                    hiddenReason.type = 'hidden';
+                    hiddenReason.name = 'cancel_reason';
+                    pendingStatusSelect.form.appendChild(hiddenReason);
+                }
+                hiddenReason.value = reasonVal;
+                reasonSubmitted = true;
+                const formToSubmit = pendingStatusSelect.form;
+                pendingStatusSelect = null;
+                if (modalEl) {
+                    bootstrap.Modal.getOrCreateInstance(modalEl).hide();
+                }
+                formToSubmit.submit();
+            });
+        }
+    });
+})();
+</script>
 
 <?php require_once 'includes/footer.php'; ?>
