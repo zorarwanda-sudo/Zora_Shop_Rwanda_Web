@@ -79,10 +79,20 @@ router.post('/', async (req: Request, res: Response) => {
     if (!body.code || body.discount_value === undefined) {
       return res.status(400).json({ status: 'error', message: 'Code and discount value required' });
     }
+    const numericVal = Number(body.discount_value);
+    if (!Number.isFinite(numericVal) || numericVal <= 0) {
+      return res.status(400).json({ status: 'error', message: 'Discount value must be greater than 0.' });
+    }
+    if ((body.discount_type || 'percentage') === 'percentage' && numericVal > 100) {
+      return res.status(400).json({ status: 'error', message: 'Percentage discount cannot exceed 100%.' });
+    }
     const coupon = await saveCoupon(body);
     return res.json({ status: 'success', coupon });
   } catch (err: any) {
-    return res.status(500).json({ status: 'error', message: err.message });
+    return res.status(err?.code === '23505' ? 409 : 500).json({
+      status: 'error',
+      message: err?.code === '23505' ? 'A coupon with this code already exists.' : err.message,
+    });
   }
 });
 
@@ -100,7 +110,10 @@ router.put('/:id', async (req: Request, res: Response) => {
     const coupon = await saveCoupon({ ...req.body, id });
     return res.json({ status: 'success', coupon });
   } catch (err: any) {
-    return res.status(500).json({ status: 'error', message: err.message });
+    return res.status(err?.code === '23505' ? 409 : 500).json({
+      status: 'error',
+      message: err?.code === '23505' ? 'A coupon with this code already exists.' : err.message,
+    });
   }
 });
 

@@ -411,7 +411,7 @@ export function buildBrandedEmailTemplate(options: {
 function buildOrderDetailsHtml(
   order: RichOrderEmailData,
   registry: InlineImageRegistry,
-  options: { showReasonBanner?: boolean } = {}
+  options: { showReasonBanner?: boolean; showPaymentStatus?: boolean } = {}
 ): string {
   const statusTheme = getOrderStatusTheme(order.status);
   const items = Array.isArray(order.items) ? order.items : [];
@@ -527,7 +527,9 @@ function buildOrderDetailsHtml(
       </div>`
       : '';
 
-  const payStatus = String(order.payment_status || 'Pending');
+  const isDelivered = statusTheme.label.toLowerCase() === 'delivered';
+  const payStatus = isDelivered ? 'Paid' : String(order.payment_status || 'Pending');
+  const showPayStatus = isDelivered || options.showPaymentStatus !== false;
   const payBadgeBg = payStatus.toLowerCase() === 'paid' ? '#ecfdf5' : payStatus.toLowerCase() === 'failed' ? '#fef2f2' : '#fefce8';
   const payBadgeColor = payStatus.toLowerCase() === 'paid' ? '#047857' : payStatus.toLowerCase() === 'failed' ? '#b91c1c' : '#a16207';
 
@@ -543,11 +545,12 @@ function buildOrderDetailsHtml(
             <strong>Status:</strong>
             <span style="display:inline-block;padding:2px 9px;border-radius:999px;font-size:11px;font-weight:800;background:${statusTheme.bg};color:${statusTheme.color};border:1px solid ${statusTheme.border};">${escapeHtml(statusTheme.label)}</span>
           </div>
-          <div style="font-size:12.5px;color:#334155;margin-bottom:4px;"><strong>Payment:</strong> ${escapeHtml(formatPaymentMethod(order.payment_method))}</div>
+          <div style="font-size:12.5px;color:#334155;${showPayStatus ? 'margin-bottom:4px;' : ''}"><strong>Payment:</strong> ${escapeHtml(formatPaymentMethod(order.payment_method))}</div>
+          ${showPayStatus ? `
           <div style="font-size:12.5px;color:#334155;">
             <strong>Pay Status:</strong>
             <span style="display:inline-block;padding:1px 8px;border-radius:999px;font-size:11px;font-weight:700;background:${payBadgeBg};color:${payBadgeColor};">${escapeHtml(payStatus)}</span>
-          </div>
+          </div>` : ''}
         </td>
         <td width="50%" valign="top" style="padding:14px 16px;">
           <div style="font-size:10.5px;font-weight:800;text-transform:uppercase;letter-spacing:0.7px;color:#64748b;margin-bottom:8px;">Customer &amp; Delivery</div>
@@ -667,7 +670,9 @@ export async function sendPasswordResetEmail(to: string, name: string, token: st
 export function buildOrderConfirmationEmailPayload(order: RichOrderEmailData): EmailPayload {
   const registry = new InlineImageRegistry();
   const trackLink = `${getSiteBaseUrl()}/order-track?order=${encodeURIComponent(order.order_number)}`;
-  const detailsHtml = buildOrderDetailsHtml(order, registry);
+  const detailsHtml = buildOrderDetailsHtml(order, registry, {
+    showPaymentStatus: String(order.status || '').trim().toLowerCase() === 'delivered',
+  });
 
   const html = buildBrandedEmailTemplate({
     title: `Order Confirmed · ${order.order_number}`,

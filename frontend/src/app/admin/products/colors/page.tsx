@@ -88,36 +88,60 @@ function ProductColorsContent() {
       Swal.fire('Missing Fields', 'Provide color/variant name and image.', 'warning');
       return;
     }
-    const res = await fetch(`/api/products/${selectedId}/colors`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(newColor),
-    });
-    const data = await res.json();
-    if (data.status === 'success') {
-      setNewColor({ color_name: '', variant_name: '', sizes: '', price: '', stock: '', image_path: '', is_gallery: false });
-      loadColors(selectedId);
-    } else {
-      Swal.fire('Error', data.message || 'Failed to add variant.', 'error');
+    try {
+      const res = await fetch(`/api/products/${selectedId}/colors`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(newColor),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.status === 'success') {
+        Swal.fire({ toast: true, position: 'top-end', icon: 'success', title: 'Variant added', timer: 1400, showConfirmButton: false });
+        setNewColor({ color_name: '', variant_name: '', sizes: '', price: '', stock: '', image_path: '', is_gallery: false });
+        loadColors(selectedId);
+      } else {
+        Swal.fire('Error', data.message || 'Failed to add variant.', 'error');
+      }
+    } catch {
+      Swal.fire('Error', 'Unable to add variant.', 'error');
     }
   };
 
   const handleSetPrimary = async (imagePath: string) => {
-    const res = await fetch(`/api/products/${selectedId}/set-primary-image`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ image_path: imagePath }),
-    });
-    const data = await res.json();
-    if (data.status === 'success') {
-      Swal.fire({ toast: true, position: 'top-end', icon: 'success', title: 'Primary image updated', timer: 1400, showConfirmButton: false });
+    try {
+      const res = await fetch(`/api/products/${selectedId}/set-primary-image`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ image_path: imagePath }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.status === 'success') {
+        Swal.fire({ toast: true, position: 'top-end', icon: 'success', title: 'Primary image updated', timer: 1400, showConfirmButton: false });
+      } else {
+        Swal.fire('Error', data.message || 'Failed to update primary image.', 'error');
+      }
+    } catch {
+      Swal.fire('Error', 'Unable to update primary image.', 'error');
     }
   };
 
   const handleDelete = async (imageId: number) => {
-    const res = await fetch(`/api/products/${selectedId}/colors?imageId=${imageId}`, { method: 'DELETE' });
-    const data = await res.json();
-    if (data.status === 'success') loadColors(selectedId);
+    try {
+      const res = await fetch(`/api/products/${selectedId}/colors?imageId=${imageId}`, {
+        method: 'DELETE',
+        credentials: 'include',
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.status === 'success') {
+        loadColors(selectedId);
+      } else {
+        Swal.fire('Error', data.message || 'Failed to delete variant.', 'error');
+      }
+    } catch {
+      Swal.fire('Error', 'Unable to delete variant.', 'error');
+    }
   };
 
   return (

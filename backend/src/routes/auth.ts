@@ -15,6 +15,7 @@ import {
   createUserSession,
   getSessionUser,
   deleteUserSession,
+  readSessionToken,
   setSessionCookie,
   clearSessionCookie,
 } from '../utils/sessions';
@@ -177,6 +178,10 @@ router.get('/session', async (req: Request, res: Response) => {
     if (!user) {
       clearSessionCookie(res);
       return res.json({ status: 'success', user: null });
+    }
+    const activeToken = readSessionToken(req);
+    if (activeToken) {
+      setSessionCookie(res, activeToken);
     }
     const profile = await query(
       'SELECT id, first_name, last_name, email, phone, role, profile_picture, created_at FROM users WHERE id = $1',

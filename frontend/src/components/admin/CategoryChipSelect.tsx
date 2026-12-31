@@ -15,7 +15,8 @@ interface CategoryChipSelectProps {
   helperText?: string;
   chipVariant?: 'primary' | 'neutral';
   emptyText?: string;
-  onSelectParentCheck?: (cat: Category) => void;
+  onCreateNew?: (name: string) => Promise<Category | null>;
+  createLabel?: string;
 }
 
 export function CategoryChipSelect({
@@ -30,10 +31,13 @@ export function CategoryChipSelect({
   helperText,
   chipVariant = 'primary',
   emptyText = 'No matching options found.',
+  onCreateNew,
+  createLabel,
 }: CategoryChipSelectProps) {
   const [query, setQuery] = useState('');
   const [open, setOpen] = useState(false);
   const [highlightedIdx, setHighlightedIdx] = useState(0);
+  const [creating, setCreating] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
 
   const parentMap = useMemo(() => {
@@ -89,6 +93,35 @@ export function CategoryChipSelect({
     inputRef.current?.focus();
   };
 
+  const trimmedQuery = query.trim();
+  const hasExactMatch = useMemo(() => {
+    if (!trimmedQuery) return true;
+    const lower = trimmedQuery.toLowerCase();
+    return categories.some(c =>
+      [c.name, c.name_en, c.name_rw].some(n => (n || '').trim().toLowerCase() === lower)
+    );
+  }, [categories, trimmedQuery]);
+
+  const handleCreate = async (nameToCreate: string) => {
+    if (!onCreateNew || creating) return;
+    const cleaned = nameToCreate.trim();
+    if (!cleaned) return;
+    setCreating(true);
+    try {
+      const created = await onCreateNew(cleaned);
+      if (created && created.id) {
+        if (!selectedIds.includes(created.id)) {
+          onChange([...selectedIds, created.id]);
+        }
+        setQuery('');
+        setHighlightedIdx(0);
+        window.setTimeout(() => inputRef.current?.focus(), 0);
+      }
+    } finally {
+      setCreating(false);
+    }
+  };
+
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'ArrowDown') {
       e.preventDefault();
@@ -133,16 +166,37 @@ export function CategoryChipSelect({
         <label className="form-label small fw-bold mb-0">
           {label} {required && <span className="text-danger">*</span>}
         </label>
-        {selectedIds.length > 1 && (
-          <button
-            type="button"
-            className="btn btn-link btn-sm p-0 text-danger text-decoration-none fw-semibold"
-            style={{ fontSize: '0.68rem' }}
-            onClick={() => onChange([])}
-          >
-            Clear all
-          </button>
-        )}
+        <div className="d-flex align-items-center gap-2">
+          {onCreateNew && (
+            <button
+              type="button"
+              className="btn btn-link btn-sm p-0 text-primary text-decoration-none fw-semibold"
+              style={{ fontSize: '0.68rem' }}
+              disabled={creating}
+              onClick={() => {
+                if (trimmedQuery) {
+                  void handleCreate(trimmedQuery);
+                } else {
+                  setOpen(true);
+                  inputRef.current?.focus();
+                }
+              }}
+            >
+              <i className="fas fa-plus me-1"></i>
+              {createLabel || `Add ${label}`}
+            </button>
+          )}
+          {selectedIds.length > 1 && (
+            <button
+              type="button"
+              className="btn btn-link btn-sm p-0 text-danger text-decoration-none fw-semibold"
+              style={{ fontSize: '0.68rem' }}
+              onClick={() => onChange([])}
+            >
+              Clear all
+            </button>
+          )}
+        </div>
       </div>
 
       <div
@@ -250,7 +304,7 @@ export function CategoryChipSelect({
           {filtered.length === 0 ? (
             <div className="py-3 px-3 text-center text-muted small">
               <i className="fas fa-search me-1 opacity-50"></i>
-              {query.trim() ? `No match for "${query.trim()}"` : emptyText}
+              {trimmedQuery ? `No match for "${trimmedQuery}"` : emptyText}
             </div>
           ) : (
             filtered.map((c, idx) => {
@@ -300,6 +354,26 @@ export function CategoryChipSelect({
                 </button>
               );
             })
+          )}
+          {onCreateNew && trimmedQuery && !hasExactMatch && (
+            <button
+              type="button"
+              className="dropdown-item py-2 px-3 small text-start w-100 d-flex align-items-center gap-2 fw-semibold text-primary border-top"
+              style={{
+                background: 'rgba(37, 99, 235, 0.06)',
+                borderColor: 'var(--border)',
+              }}
+              disabled={creating}
+              onMouseDown={e => {
+                e.preventDefault();
+                void handleCreate(trimmedQuery);
+              }}
+            >
+              <i className={`fas ${creating ? 'fa-spinner fa-spin' : 'fa-plus-circle'}`}></i>
+              <span className="text-truncate">
+                {creating ? 'Creating...' : `Add "${trimmedQuery}" as new ${label.toLowerCase()}`}
+              </span>
+            </button>
           )}
         </div>
       )}

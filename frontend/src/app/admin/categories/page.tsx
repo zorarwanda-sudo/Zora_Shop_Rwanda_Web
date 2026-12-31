@@ -421,24 +421,39 @@ export default function AdminCategoriesPage() {
               <form onSubmit={handleAdd}>
                 <div className="modal-body">
                   <div className="mb-3">
-                    <label className="form-label">Kinyarwanda Name</label>
-                    <input type="text" className="form-control" value={addNameRw} onChange={e => setAddNameRw(e.target.value)} />
+                    <label className="form-label small fw-bold">Kinyarwanda Name</label>
+                    <input type="text" className="form-control" placeholder="e.g. Ubwiza" value={addNameRw} onChange={e => setAddNameRw(e.target.value)} />
                   </div>
                   <div className="mb-3">
-                    <label className="form-label">English Name</label>
-                    <input type="text" className="form-control" value={addNameEn} onChange={e => setAddNameEn(e.target.value)} />
+                    <label className="form-label small fw-bold">English Name</label>
+                    <input type="text" className="form-control" placeholder="e.g. Beauty" value={addNameEn} onChange={e => setAddNameEn(e.target.value)} />
                   </div>
                   <div className="mb-3">
-                    <label className="form-label">Category Image (File or URL)</label>
+                    <label className="form-label small fw-bold">Category Image (File or URL)</label>
                     <input type="file" accept="image/*" className="form-control mb-2" onChange={e => setAddImageFile(e.target.files?.[0] || null)} />
                     <input type="url" className="form-control" placeholder="OR Paste Image URL here" value={addImageUrl} onChange={e => setAddImageUrl(e.target.value)} />
+                    {(addImageFile || addImageUrl.trim()) && (
+                      <div className="mt-2 d-flex align-items-center gap-2 p-2 rounded border" style={{ background: 'var(--bg2)', borderColor: 'var(--border)' }}>
+                        <img
+                          src={addImageFile ? URL.createObjectURL(addImageFile) : addImageUrl.trim()}
+                          alt="Preview"
+                          style={{ width: '48px', height: '48px', objectFit: 'cover', borderRadius: '6px' }}
+                          onError={e => { (e.currentTarget as HTMLImageElement).style.display = 'none'; }}
+                        />
+                        <span className="small text-muted text-truncate">
+                          {addImageFile ? addImageFile.name : addImageUrl.trim()}
+                        </span>
+                      </div>
+                    )}
                   </div>
                   <div className="mb-3">
-                    <label className="form-label">Parent Category</label>
+                    <label className="form-label small fw-bold">Parent Category</label>
                     <select className="form-select" value={addParentId} onChange={e => setAddParentId(e.target.value)}>
                       <option value="">No Parent (Top Level)</option>
                       {topLevelCategories.map(c => (
-                        <option key={c.id} value={c.id}>{c.name}</option>
+                        <option key={c.id} value={c.id}>
+                          {c.name}{c.name_en && c.name_en !== c.name ? ` (${c.name_en})` : ''}
+                        </option>
                       ))}
                     </select>
                   </div>
@@ -465,26 +480,41 @@ export default function AdminCategoriesPage() {
                 </div>
                 <div className="modal-body">
                   <div className="mb-3">
-                    <label className="form-label">Kinyarwanda Name</label>
+                    <label className="form-label small fw-bold">Kinyarwanda Name</label>
                     <input type="text" className="form-control" value={editNameRw} onChange={e => setEditNameRw(e.target.value)} />
                   </div>
                   <div className="mb-3">
-                    <label className="form-label">English Name</label>
+                    <label className="form-label small fw-bold">English Name</label>
                     <input type="text" className="form-control" value={editNameEn} onChange={e => setEditNameEn(e.target.value)} />
                   </div>
                   <div className="mb-3">
-                    <label className="form-label">Parent Category</label>
+                    <label className="form-label small fw-bold">Parent Category</label>
                     <select className="form-select" value={editParentId} onChange={e => setEditParentId(e.target.value)}>
                       <option value="">No Parent (Top Level)</option>
                       {topLevelCategories.map(c => (
-                        <option key={c.id} value={c.id} disabled={c.id === editCat.id}>{c.name}</option>
+                        <option key={c.id} value={c.id} disabled={c.id === editCat.id}>
+                          {c.name}{c.name_en && c.name_en !== c.name ? ` (${c.name_en})` : ''}
+                        </option>
                       ))}
                     </select>
                   </div>
                   <div className="mb-3">
-                    <label className="form-label">Category Image (File or URL - leave empty to keep current)</label>
+                    <label className="form-label small fw-bold">Category Image (File or URL - leave empty to keep current)</label>
                     <input type="file" accept="image/*" className="form-control mb-2" onChange={e => setEditImageFile(e.target.files?.[0] || null)} />
                     <input type="url" className="form-control" placeholder="OR Paste Image URL here" value={editImageUrl} onChange={e => setEditImageUrl(e.target.value)} />
+                    {(editImageFile || editImageUrl.trim() || editCat.image) && (
+                      <div className="mt-2 d-flex align-items-center gap-2 p-2 rounded border" style={{ background: 'var(--bg2)', borderColor: 'var(--border)' }}>
+                        <img
+                          src={editImageFile ? URL.createObjectURL(editImageFile) : editImageUrl.trim() || imgSrc(editCat.image)}
+                          alt="Preview"
+                          style={{ width: '48px', height: '48px', objectFit: 'cover', borderRadius: '6px' }}
+                          onError={e => { (e.currentTarget as HTMLImageElement).style.display = 'none'; }}
+                        />
+                        <span className="small text-muted text-truncate">
+                          {editImageFile ? editImageFile.name : editImageUrl.trim() || 'Current image'}
+                        </span>
+                      </div>
+                    )}
                   </div>
                 </div>
                 <div className="modal-footer border-0">

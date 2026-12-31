@@ -42,7 +42,7 @@ router.post('/', async (req: Request, res: Response) => {
     const cat = await saveCategory(body);
     return res.json({ status: 'success', category: cat });
   } catch (err: any) {
-    return res.status(500).json({ status: 'error', message: err.message });
+    return res.status(err?.status || (err?.code === '23505' ? 409 : 500)).json({ status: 'error', message: err.message });
   }
 });
 
@@ -60,7 +60,7 @@ router.put('/:id', async (req: Request, res: Response) => {
     const cat = await saveCategory({ ...req.body, id });
     return res.json({ status: 'success', category: cat });
   } catch (err: any) {
-    return res.status(500).json({ status: 'error', message: err.message });
+    return res.status(err?.status || (err?.code === '23505' ? 409 : 500)).json({ status: 'error', message: err.message });
   }
 });
 

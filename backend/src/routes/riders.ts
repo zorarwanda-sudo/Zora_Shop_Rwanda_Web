@@ -36,10 +36,19 @@ router.post('/', async (req: Request, res: Response) => {
         message: 'Name, email, and password are required.',
       });
     }
-    const rider = await saveRider(body);
+    const rider = await saveRider({
+      ...body,
+      first_name: body.first_name.trim(),
+      last_name: typeof body.last_name === 'string' ? body.last_name.trim() : '',
+      email: body.email.trim().toLowerCase(),
+      phone: typeof body.phone === 'string' ? body.phone.trim() : '',
+    });
     return res.status(201).json({ status: 'success', rider });
   } catch (err: any) {
-    return res.status(500).json({ status: 'error', message: err.message });
+    return res.status(err?.code === '23505' ? 409 : 500).json({
+      status: 'error',
+      message: err?.code === '23505' ? 'An account with this email already exists.' : err.message,
+    });
   }
 });
 
@@ -77,10 +86,19 @@ router.put('/', async (req: Request, res: Response) => {
     ) {
       return res.status(400).json({ status: 'error', message: 'ID, name, and email are required' });
     }
-    const rider = await saveRider(body);
+    const rider = await saveRider({
+      ...body,
+      first_name: body.first_name.trim(),
+      last_name: typeof body.last_name === 'string' ? body.last_name.trim() : '',
+      email: body.email.trim().toLowerCase(),
+      phone: typeof body.phone === 'string' ? body.phone.trim() : '',
+    });
     return res.json({ status: 'success', rider });
   } catch (err: any) {
-    return res.status(500).json({ status: 'error', message: err.message });
+    return res.status(err?.code === '23505' ? 409 : 500).json({
+      status: 'error',
+      message: err?.code === '23505' ? 'An account with this email already exists.' : err.message,
+    });
   }
 });
 

@@ -52,7 +52,16 @@ function AdminOrdersContent() {
           if (target) setSelectedOrder(target);
         }
       }
-      if (rData?.riders) setRiders(rData.riders);
+      if (ridersRes.ok && Array.isArray(rData?.riders)) {
+        setRiders(rData.riders);
+      } else {
+        // Retry once cleanly in case of a brief serverless pooler hiccup
+        const retryRes = await fetch('/api/riders', { credentials: 'include', cache: 'no-store' }).catch(() => null);
+        const retryData = retryRes ? await retryRes.json().catch(() => null) : null;
+        if (retryRes?.ok && Array.isArray(retryData?.riders)) {
+          setRiders(retryData.riders);
+        }
+      }
       if (tData && Array.isArray(tData.items)) setTrashOrderCount(tData.items.length);
       if (sData?.status === 'success' && sData.settings) {
         setOrderSettings(prev => ({
@@ -169,10 +178,12 @@ function AdminOrdersContent() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ rider_id: riderId || null }),
       });
-      const data = await res.json();
-      if (data.status === 'success') {
+      const data = await res.json().catch(() => null);
+      if (res.ok && data?.status === 'success') {
         Swal.fire({ toast: true, position: 'top-end', icon: 'success', title: riderId ? 'Courier dispatched!' : 'Rider unassigned', timer: 1600, showConfirmButton: false });
         void loadData();
+      } else {
+        Swal.fire('Error', data?.message || 'Failed to assign rider.', 'error');
       }
     } catch {
       Swal.fire('Error', 'Failed to assign rider', 'error');

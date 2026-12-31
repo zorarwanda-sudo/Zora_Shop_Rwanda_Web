@@ -138,8 +138,8 @@ export default function AdminRidersPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ first_name: firstName, last_name: lastName, email, phone, password }),
       });
-      const data = await res.json();
-      if (data.status === 'success') {
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.status === 'success') {
         Swal.fire({ toast: true, position: 'top-end', icon: 'success', title: 'Rider added successfully', timer: 1600, showConfirmButton: false });
         setShowAdd(false);
         setFirstName('');
@@ -184,8 +184,8 @@ export default function AdminRidersPage() {
           password: editPassword || undefined,
         }),
       });
-      const data = await res.json();
-      if (data.status === 'success') {
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.status === 'success') {
         Swal.fire({ toast: true, position: 'top-end', icon: 'success', title: 'Rider updated', timer: 1400, showConfirmButton: false });
         setEditRider(null);
         loadData();

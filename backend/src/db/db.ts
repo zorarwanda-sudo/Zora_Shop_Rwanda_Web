@@ -362,6 +362,7 @@ export async function saveCategory(category: Partial<Category> & { name: string 
     try {
       const res = await pgSaveCategory(category);
       cacheInvalidate('categories');
+      cacheInvalidate('product');
       return res;
     } catch (err) {
       throw err;
@@ -398,6 +399,7 @@ export async function deleteCategory(id: number): Promise<boolean> {
     try {
       const res = await pgDeleteCategory(id);
       cacheInvalidate('categories');
+      cacheInvalidate('product');
       return res;
     } catch (err) {
       throw err;

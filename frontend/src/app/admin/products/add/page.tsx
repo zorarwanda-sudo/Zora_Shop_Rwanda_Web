@@ -10,9 +10,12 @@ import {
   type VariationColorGroup,
 } from '@/components/admin/ProductVariationsBuilder';
 import { CategoryChipSelect } from '@/components/admin/CategoryChipSelect';
+import { useAuth } from '@/context/AuthContext';
 
 export default function AddProductPage() {
   const router = useRouter();
+  const { role } = useAuth();
+  const canManageCategories = role === 'admin' || role === 'store_manager';
 
   // Categories
   const [categories, setCategories] = useState<Category[]>([]);
@@ -119,6 +122,40 @@ export default function AddProductPage() {
         return Boolean(sub?.parent_id && nextIds.includes(sub.parent_id));
       })
     );
+  };
+
+  const handleCreateCategoryInline = async (rawName: string, parentId: number | null): Promise<Category | null> => {
+    try {
+      const res = await fetch('/api/categories', {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: rawName,
+          name_en: rawName,
+          name_rw: rawName,
+          parent_id: parentId,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || data.status !== 'success' || !data.category) {
+        throw new Error(data.message || 'Unable to create category.');
+      }
+      const created = data.category as Category;
+      setCategories(prev => [...prev, created]);
+      Swal.fire({
+        toast: true,
+        position: 'top-end',
+        icon: 'success',
+        title: parentId ? `Subcategory "${created.name}" added` : `Category "${created.name}" added`,
+        timer: 1500,
+        showConfirmButton: false,
+      });
+      return created;
+    } catch (err) {
+      Swal.fire('Error', err instanceof Error ? err.message : 'Unable to create category.', 'error');
+      return null;
+    }
   };
 
   const filteredParents = useMemo(() => {
@@ -665,9 +702,15 @@ export default function AddProductPage() {
                 allCategories={categories}
                 selectedIds={selectedCategoryIds}
                 onChange={handleCategoriesChange}
-                placeholder="Search and add one or more categories..."
-                helperText="Type to auto-search by English or Kinyarwanda name, press Enter or click to select."
+                placeholder="Search or type a new category..."
+                helperText={
+                  canManageCategories
+                    ? 'Type to search existing categories, or press "+ Add" to create a new one right here.'
+                    : 'Type to auto-search by English or Kinyarwanda name, press Enter or click to select.'
+                }
                 chipVariant="primary"
+                onCreateNew={canManageCategories ? name => handleCreateCategoryInline(name, null) : undefined}
+                createLabel="New Category"
               />
 
               {/* Subcategory Multi-Tag Picker (only visible once a parent category is selected) */}
@@ -681,12 +724,22 @@ export default function AddProductPage() {
                   onChange={setSelectedSubcategoryIds}
                   placeholder={
                     childCategories.length > 0
-                      ? 'Search subcategories of selected categories...'
-                      : 'No subcategories for selected categories'
+                      ? 'Search or type a new subcategory...'
+                      : 'Type a new subcategory to create...'
                   }
-                  helperText="Only subcategories belonging to your selected categories are shown. Removing a category removes its subcategories."
+                  helperText={
+                    canManageCategories
+                      ? 'Only subcategories of selected categories are shown. Type a new name to add one under the selected category.'
+                      : 'Only subcategories belonging to your selected categories are shown. Removing a category removes its subcategories.'
+                  }
                   chipVariant="neutral"
                   emptyText="No subcategories available for the selected categories."
+                  onCreateNew={
+                    canManageCategories
+                      ? name => handleCreateCategoryInline(name, selectedCategoryIds[0] || null)
+                      : undefined
+                  }
+                  createLabel="New Subcategory"
                 />
               )}
 
@@ -848,34 +901,32 @@ export default function AddProductPage() {
 
               {seoTab === 'search' ? (
                 <div className="php-seo-card-inner">
-                  <div className="d-flex align-items-center gap-2 mb-1">
-                    <img
-                      src="/uploads/logo.png"
-                      alt="Zora"
-                      style={{ width: '20px', height: '20px', borderRadius: '50%', objectFit: 'cover', border: '1px solid var(--border)' }}
-                    />
-                    <div className="min-w-0">
-                      <div className="fw-bold" style={{ fontSize: '0.72rem', lineHeight: 1.1, color: 'var(--text)' }}>Zora Shop Rwanda</div>
-                      <div className="text-muted text-truncate" style={{ fontSize: '0.66rem' }}>
+                  <div className="php-seo-site-row">
+                    <div className="php-seo-favicon-wrap">
+                      <img src="/uploads/favicon-96.png" alt="Zora Shop Rwanda" />
+                    </div>
+                    <div className="php-seo-site-meta">
+                      <div className="php-seo-site-name">Zora Shop Rwanda</div>
+                      <div className="php-seo-url">
                         zorashoprw.com &rsaquo; products &rsaquo; {name ? name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') : 'new-product'}
                       </div>
                     </div>
                   </div>
-                  <div className="d-flex gap-2 align-items-start mt-1">
-                    <div className="flex-grow-1 min-w-0">
-                      <div className="fw-semibold" style={{ color: '#1a0dab', fontSize: '0.92rem', lineHeight: 1.25 }}>
+                  <div className="d-flex gap-2 align-items-start" style={{ minWidth: 0 }}>
+                    <div className="flex-grow-1" style={{ minWidth: 0 }}>
+                      <div className="php-seo-title">
                         {name.trim() || 'Your Product Name'} | Zora Shop Rwanda
                       </div>
-                      <div className="mt-1" style={{ fontSize: '0.72rem', fontWeight: 700 }}>
+                      <div className="mt-1" style={{ fontSize: '0.73rem', fontWeight: 700 }}>
                         <span className="text-success">RWF {Number(price || 0).toLocaleString()}</span>
                         <span className="mx-1 text-muted">&bull;</span>
                         <span style={{ color: productStatus === 'draft' ? '#d97706' : '#16a34a' }}>
                           {productStatus === 'draft' ? 'Draft (hidden from Google)' : 'In stock'}
                         </span>
                       </div>
-                      <div className="text-muted mt-1" style={{ fontSize: '0.72rem', lineHeight: 1.38 }}>
+                      <div className="php-seo-desc mt-1">
                         {shortDescription.trim() ||
-                          description.replace(/<[^>]+>/g, '').trim().slice(0, 120) ||
+                          description.replace(/<[^>]+>/g, '').trim().slice(0, 140) ||
                           `Buy ${name.trim() || 'Your Product Name'} at Zora Online Shopping Rwanda. Fast delivery in Kigali.`}
                       </div>
                     </div>
@@ -891,7 +942,7 @@ export default function AddProductPage() {
               ) : (
                 <div className="php-seo-card-inner text-center">
                   <div
-                    className="rounded border d-flex align-items-center justify-content-center overflow-hidden mx-auto mb-2"
+                    className="rounded-3 border d-flex align-items-center justify-content-center overflow-hidden mx-auto mb-2"
                     style={{ width: '100%', aspectRatio: '4 / 3', background: 'var(--bg2)', borderColor: 'var(--border)' }}
                   >
                     {primaryPreviews[primaryIndex] || imageUrl.trim() ? (
@@ -900,9 +951,16 @@ export default function AddProductPage() {
                       <i className="fas fa-image fa-2x text-muted opacity-50"></i>
                     )}
                   </div>
-                  <div className="text-start">
-                    <div className="fw-semibold small text-truncate">{name.trim() || 'Your Product Name'} | Zora Shop Rwanda</div>
-                    <div className="text-muted" style={{ fontSize: '0.68rem' }}>zorashoprw.com &bull; RWF {Number(price || 0).toLocaleString()}</div>
+                  <div className="d-flex align-items-center gap-2 text-start" style={{ minWidth: 0 }}>
+                    <div className="php-seo-favicon-wrap" style={{ width: '22px', height: '22px', padding: '3px' }}>
+                      <img src="/uploads/favicon-96.png" alt="Zora" />
+                    </div>
+                    <div className="php-seo-site-meta">
+                      <div className="fw-semibold small text-truncate" style={{ color: 'var(--text)' }}>
+                        {name.trim() || 'Your Product Name'} | Zora Shop Rwanda
+                      </div>
+                      <div className="php-seo-url">zorashoprw.com &bull; RWF {Number(price || 0).toLocaleString()}</div>
+                    </div>
                   </div>
                 </div>
               )}

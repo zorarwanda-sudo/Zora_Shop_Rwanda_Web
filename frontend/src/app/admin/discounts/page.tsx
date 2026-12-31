@@ -141,8 +141,8 @@ export default function AdminDiscountsPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
       });
-      const data = await res.json();
-      if (data.status === 'success') {
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.status === 'success') {
         Swal.fire({
           toast: true,
           position: 'top-end',
@@ -187,8 +187,8 @@ export default function AdminDiscountsPage() {
           is_active: !coupon.is_active,
         }),
       });
-      const data = await res.json();
-      if (data.status === 'success') {
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.status === 'success') {
         Swal.fire({
           toast: true,
           position: 'top-end',
@@ -198,6 +198,8 @@ export default function AdminDiscountsPage() {
           showConfirmButton: false,
         });
         loadData();
+      } else {
+        Swal.fire('Error', data.message || 'Failed to toggle coupon', 'error');
       }
     } catch {
       Swal.fire('Error', 'Failed to toggle coupon', 'error');

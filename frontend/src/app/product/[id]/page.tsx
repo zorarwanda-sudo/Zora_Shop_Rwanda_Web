@@ -674,7 +674,7 @@ export default function ProductDetailPage({ params }: { params: Promise<{ id: st
                     style={{ background: 'var(--bg3)', color: 'var(--text)', border: '1px solid var(--border)', fontSize: '0.82rem' }}
                   >
                     <i className="fas fa-palette text-accent me-1"></i>
-                    <span className="text-muted me-1">{t('color') || 'Color'}:</span>
+                    <span className="text-muted me-1">{t('color') || 'Color:'}</span>
                     <strong>{selectedColor.color_name}</strong>
                   </span>
                 )}
@@ -684,7 +684,7 @@ export default function ProductDetailPage({ params }: { params: Promise<{ id: st
                     style={{ background: 'var(--bg3)', color: 'var(--text)', border: '1px solid var(--border)', fontSize: '0.82rem' }}
                   >
                     <i className="fas fa-ruler text-accent me-1"></i>
-                    <span className="text-muted me-1">{t('size') || 'Size'}:</span>
+                    <span className="text-muted me-1">{t('size') || 'Size:'}</span>
                     <strong>{selectedSize}</strong>
                   </span>
                 )}
@@ -698,7 +698,7 @@ export default function ProductDetailPage({ params }: { params: Promise<{ id: st
                 className={`mb-4${highlightSection === 'color' ? ' option-highlight-pulse' : ''}`}
               >
                 <label className="form-label-custom mb-2">
-                  <span className="fw-bold">{t('color') || 'Color'}:</span>{' '}
+                  <span className="fw-bold">{t('color') || 'Color:'}</span>{' '}
                   <span className="text-danger" title="Required">*</span>
                   {selectedColor && <span className="text-accent fw-bold ms-1">{selectedColor.color_name}</span>}
                 </label>
@@ -742,7 +742,7 @@ export default function ProductDetailPage({ params }: { params: Promise<{ id: st
                 className={`mb-4${highlightSection === 'size' ? ' option-highlight-pulse' : ''}`}
               >
                 <label className="form-label-custom mb-2">
-                  <span className="fw-bold">{t('size') || 'Size'}:</span>{' '}
+                  <span className="fw-bold">{t('size') || 'Size:'}</span>{' '}
                   <span className="text-danger" title="Required">*</span>
                   {selectedSize && <span className="text-accent fw-bold ms-1">{selectedSize}</span>}
                 </label>

@@ -119,7 +119,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
     }
     if (authLoading || !isAuthorized || role === 'data_entry') return;
 
-    fetch('/api/admin/trash')
+    fetch('/api/admin/trash', { credentials: 'include' })
       .then(r => r.json())
       .then(d => {
         const ordCount = Array.isArray(d.items) ? d.items.length : 0;
@@ -128,7 +128,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
       })
       .catch(() => {});
 
-    fetch('/api/admin/stats')
+    fetch('/api/admin/stats', { credentials: 'include' })
       .then(r => r.json())
       .then(d => {
         if (d.status === 'success' && d.stats) {
@@ -139,7 +139,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
       })
       .catch(() => {});
 
-    fetch('/api/admin/notifications')
+    fetch('/api/admin/notifications', { credentials: 'include' })
       .then(r => r.json())
       .then(d => {
         if (Array.isArray(d.notifications)) {
@@ -355,7 +355,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
         </div>
 
         <div className="admin-sidebar-footer">
-          <Link href="/" target="_blank" rel="noopener" className="admin-sidebar-storefront-btn" title="View Storefront">
+          <Link href="/" className="admin-sidebar-storefront-btn" title="View Storefront">
             <i className="fas fa-store"></i> <span>View Storefront</span>
           </Link>
           <button type="button" onClick={handleLogout} className="admin-sidebar-logout-btn" title="Logout">

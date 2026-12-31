@@ -133,8 +133,8 @@ function AdminProductsContent() {
           status: editStatus,
         }),
       });
-      const data = await res.json();
-      if (data.status === 'success') {
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.status === 'success') {
         Swal.fire({
           icon: 'success',
           title: 'Product Updated',
@@ -163,8 +163,8 @@ function AdminProductsContent() {
     setNewColorPreview('');
     try {
       const res = await fetch(`/api/products/${p.id}/colors`);
-      const data = await res.json();
-      if (data.status === 'success') {
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.status === 'success') {
         setProductColors(data.colors || []);
       }
     } catch (err) {
@@ -208,8 +208,8 @@ function AdminProductsContent() {
         }),
       });
 
-      const data = await res.json();
-      if (data.status === 'success') {
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.status === 'success') {
         Swal.fire({
           toast: true,
           position: 'top-end',

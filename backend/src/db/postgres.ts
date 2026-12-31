@@ -14,8 +14,8 @@ function createPool(): Pool | null {
   return new Pool({
     connectionString,
     ssl: isLocal ? false : { rejectUnauthorized: false },
-    max: 10,
-    idleTimeoutMillis: 30000,
+    max: process.env.VERCEL ? 2 : 5,
+    idleTimeoutMillis: 15000,
     connectionTimeoutMillis: 15000,
   });
 }

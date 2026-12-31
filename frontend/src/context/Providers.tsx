@@ -9,6 +9,7 @@ import { CartProvider } from './CartContext';
 import { GlobalSelectEnhancer } from '@/components/common/GlobalSelectEnhancer';
 import { GlobalValidationEnhancer } from '@/components/common/GlobalValidationEnhancer';
 import { DynamicFavicon } from '@/components/common/DynamicFavicon';
+import { TopProgressBar } from '@/components/common/TopProgressBar';
 
 export function Providers({ children }: { children: React.ReactNode }) {
   return (
@@ -17,6 +18,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
         <AuthProvider>
           <WishlistProvider>
             <CartProvider>
+              <TopProgressBar />
               <DynamicFavicon />
               <GlobalSelectEnhancer />
               <GlobalValidationEnhancer />

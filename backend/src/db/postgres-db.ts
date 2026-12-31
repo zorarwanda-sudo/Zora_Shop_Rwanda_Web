@@ -882,8 +882,56 @@ export async function pgGetCategories(): Promise<Category[]> {
 }
 
 export async function pgSaveCategory(category: Partial<Category> & { name: string }): Promise<Category> {
+  const cleanName = String(category.name || '').trim();
+  const cleanNameEn = String(category.name_en ?? cleanName).trim() || cleanName;
+  const cleanNameRw = String(category.name_rw ?? cleanName).trim() || cleanName;
+  const parentId = category.parent_id !== undefined && category.parent_id !== null && Number(category.parent_id) > 0
+    ? Number(category.parent_id)
+    : null;
+
+  if (!cleanName) {
+    const err: any = new Error('Category name is required.');
+    err.status = 400;
+    throw err;
+  }
+
+  if (category.id && parentId && Number(category.id) === parentId) {
+    const err: any = new Error('A category cannot be its own parent.');
+    err.status = 400;
+    throw err;
+  }
+
+  if (parentId) {
+    const parentExists = await query('SELECT id FROM categories WHERE id = $1', [parentId]);
+    if (!parentExists.rows[0]) {
+      const err: any = new Error('Selected parent category does not exist.');
+      err.status = 400;
+      throw err;
+    }
+  }
+
+  // Prevent duplicate category names under the same parent
+  const dupRes = await query(
+    `SELECT id FROM categories
+     WHERE LOWER(TRIM(name)) = LOWER($1)
+       AND COALESCE(parent_id, 0) = COALESCE($2::int, 0)
+       AND ($3::int IS NULL OR id <> $3::int)
+     LIMIT 1`,
+    [cleanName, parentId, category.id ? Number(category.id) : null]
+  );
+  if (dupRes.rows[0]) {
+    const err: any = new Error(`Category "${cleanName}" already exists here.`);
+    err.status = 409;
+    throw err;
+  }
+
   if (category.id) {
     const prevRes = await query('SELECT image FROM categories WHERE id = $1', [category.id]);
+    if (!prevRes.rows[0]) {
+      const err: any = new Error('Category not found.');
+      err.status = 404;
+      throw err;
+    }
     const oldImage = prevRes.rows[0]?.image as string | null | undefined;
     const sql = `
       UPDATE categories 
@@ -893,12 +941,12 @@ export async function pgSaveCategory(category: Partial<Category> & { name: strin
       RETURNING id, parent_id, name, name_en, name_rw, icon, image
     `;
     const res = await query(sql, [
-      category.name,
-      category.name_en ?? null,
-      category.name_rw ?? null,
+      cleanName,
+      category.name_en !== undefined ? cleanNameEn : null,
+      category.name_rw !== undefined ? cleanNameRw : null,
       category.icon ?? null,
       category.image ?? null,
-      category.parent_id ?? null,
+      parentId,
       category.id
     ]);
     if (oldImage && category.image && oldImage !== category.image) {
@@ -915,12 +963,12 @@ export async function pgSaveCategory(category: Partial<Category> & { name: strin
     RETURNING id, parent_id, name, name_en, name_rw, icon, image
   `;
   const res = await query(sql, [
-    category.name,
-    category.name_en ?? category.name,
-    category.name_rw ?? category.name,
+    cleanName,
+    cleanNameEn,
+    cleanNameRw,
     category.icon ?? 'fas fa-box',
     category.image ?? null,
-    category.parent_id ?? null
+    parentId
   ]);
   return res.rows[0];
 }
@@ -1826,12 +1874,16 @@ export async function pgUpdateOrderStatus(
   const client = await getClient();
   try {
     await client.query('BEGIN');
-    const prevRes = await client.query('SELECT status FROM orders WHERE id = $1 FOR UPDATE', [orderId]);
+    const prevRes = await client.query(
+      'SELECT status, order_number, user_id, total_amount, payment_method FROM orders WHERE id = $1 FOR UPDATE',
+      [orderId]
+    );
     if (!prevRes.rows[0]) {
       await client.query('COMMIT');
       return null;
     }
-    const prevStatus = String(prevRes.rows[0].status || '');
+    const prevRow = prevRes.rows[0];
+    const prevStatus = String(prevRow.status || '');
 
     const res = reasonMeta
       ? await client.query(
@@ -1866,6 +1918,42 @@ export async function pgUpdateOrderStatus(
     if (status === 'Cancelled' && prevStatus !== 'Cancelled') {
       await restockOrderItems(client, orderId);
     }
+
+    if (status === 'Delivered') {
+      const existingPay = await client.query(
+        'SELECT id FROM payments WHERE order_id = $1 ORDER BY id DESC LIMIT 1',
+        [orderId]
+      );
+      if (existingPay.rows[0]) {
+        await client.query(
+          `UPDATE payments
+           SET status = 'Paid',
+               amount = $2,
+               payment_method = COALESCE(NULLIF($3, ''), payment_method),
+               payment_date = COALESCE(payment_date, NOW())
+           WHERE id = $1`,
+          [
+            existingPay.rows[0].id,
+            Number(prevRow.total_amount || 0),
+            String(prevRow.payment_method || ''),
+          ]
+        );
+      } else {
+        const orderNum = String(prevRow.order_number || res.rows[0].order_number || orderId);
+        await client.query(
+          `INSERT INTO payments (order_id, user_id, amount, payment_method, transaction_id, status, payment_date, created_at)
+           VALUES ($1, $2, $3, $4, $5, 'Paid', NOW(), NOW())`,
+          [
+            orderId,
+            prevRow.user_id ?? null,
+            Number(prevRow.total_amount || 0),
+            String(prevRow.payment_method || 'Cash on Delivery'),
+            `TXN-${orderNum}`,
+          ]
+        );
+      }
+    }
+
     await client.query('COMMIT');
     return pgGetOrderByNumber(res.rows[0].order_number);
   } catch (error) {
@@ -2225,7 +2313,7 @@ export async function pgGetRiders(): Promise<Rider[]> {
       COUNT(o.id) FILTER (WHERE o.deleted_at IS NULL AND o.status NOT IN ('Delivered', 'Cancelled')) AS active_deliveries
     FROM users u
     LEFT JOIN orders o ON o.rider_id = u.id
-    WHERE u.role = 'rider'
+    WHERE LOWER(TRIM(u.role)) = 'rider'
     GROUP BY u.id
     ORDER BY u.first_name ASC
   `);
@@ -2297,7 +2385,7 @@ export async function pgSaveRider(rider: { id?: number; first_name: string; last
 }
 
 export async function pgDeleteRider(id: number): Promise<boolean> {
-  const res = await query("DELETE FROM users WHERE id = $1 AND role = 'rider'", [id]);
+  const res = await query("DELETE FROM users WHERE id = $1 AND LOWER(TRIM(role)) = 'rider'", [id]);
   return (res.rowCount ?? 0) > 0;
 }
 

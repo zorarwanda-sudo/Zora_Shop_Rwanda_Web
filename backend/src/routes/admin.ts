@@ -838,7 +838,10 @@ router.post('/roles', async (req: AuthenticatedRequest, res: Response) => {
     });
     return res.status(201).json({ status: 'success', user: created });
   } catch (err: any) {
-    return res.status(500).json({ status: 'error', message: err.message });
+    return res.status(err?.code === '23505' ? 409 : 500).json({
+      status: 'error',
+      message: err?.code === '23505' ? 'An account with this email already exists.' : err.message,
+    });
   }
 });
 
@@ -869,7 +872,10 @@ router.patch('/roles/:id', async (req: AuthenticatedRequest, res: Response) => {
     });
     return res.json({ status: 'success', user: updated });
   } catch (err: any) {
-    return res.status(500).json({ status: 'error', message: err.message });
+    return res.status(err?.code === '23505' ? 409 : 500).json({
+      status: 'error',
+      message: err?.code === '23505' ? 'An account with this email already exists.' : err.message,
+    });
   }
 });
 
