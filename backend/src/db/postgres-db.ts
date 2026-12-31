@@ -399,8 +399,8 @@ export async function pgSaveProduct(product: Partial<Product> & { name: string; 
       product.description ?? '',
       product.price,
       product.cost_price !== undefined ? (product.cost_price === null || (product.cost_price as any) === '' ? null : Number(product.cost_price)) : null,
-      product.discount_price ?? null,
-      product.discount_expiry ? new Date(product.discount_expiry) : null,
+      product.discount_price !== undefined && product.discount_price !== null && (product.discount_price as any) !== '' ? Number(product.discount_price) : null,
+      product.discount_expiry && !Number.isNaN(new Date(product.discount_expiry).getTime()) ? new Date(product.discount_expiry) : null,
       product.image ?? null,
       effectiveStock,
       product.base_stock !== undefined ? (product.base_stock === null ? null : Number(product.base_stock)) : null,
@@ -452,8 +452,8 @@ export async function pgSaveProduct(product: Partial<Product> & { name: string; 
     product.description ?? '',
     product.price,
     product.cost_price !== undefined && product.cost_price !== null && (product.cost_price as any) !== '' ? Number(product.cost_price) : null,
-    product.discount_price ?? null,
-    product.discount_expiry ? new Date(product.discount_expiry) : null,
+    product.discount_price !== undefined && product.discount_price !== null && (product.discount_price as any) !== '' ? Number(product.discount_price) : null,
+    product.discount_expiry && !Number.isNaN(new Date(product.discount_expiry).getTime()) ? new Date(product.discount_expiry) : null,
     product.image ?? 'default_product.jpg',
     newEffectiveStock,
     product.base_stock !== undefined && product.base_stock !== null ? Number(product.base_stock) : newEffectiveStock,
@@ -485,15 +485,11 @@ export async function pgSaveProduct(product: Partial<Product> & { name: string; 
   if (product.gallery_images && Array.isArray(product.gallery_images)) {
     for (const gImg of product.gallery_images) {
       if (gImg && gImg !== product.image) {
-        try {
-          await query(
-            `INSERT INTO product_images (product_id, color_name, image_path, created_at)
-             VALUES ($1, 'Gallery', $2, NOW())`,
-            [newId, gImg]
-          );
-        } catch (e) {
-          console.error('Error inserting gallery image:', e);
-        }
+        await query(
+          `INSERT INTO product_images (product_id, color_name, image_path, is_gallery, created_at)
+           VALUES ($1, 'Gallery', $2, TRUE, NOW())`,
+          [newId, gImg]
+        );
       }
     }
   }
@@ -502,17 +498,13 @@ export async function pgSaveProduct(product: Partial<Product> & { name: string; 
   if (product.colors && Array.isArray(product.colors)) {
     for (const col of product.colors) {
       if (col && col.color_name) {
-        try {
-          const colImg = col.image_path || product.image || 'default_product.jpg';
-          const colSizesStr = Array.isArray(col.sizes) ? col.sizes.join(', ') : (col.sizes || '');
-          await query(
-            `INSERT INTO product_images (product_id, color_name, image_path, sizes, price, stock, is_gallery, created_at)
-             VALUES ($1, $2, $3, $4, $5, $6, FALSE, NOW())`,
-            [newId, col.color_name, colImg, colSizesStr, col.price ?? null, col.stock ?? null]
-          );
-        } catch (e) {
-          console.error('Error inserting color variant:', e);
-        }
+        const colImg = col.image_path || product.image || 'default_product.jpg';
+        const colSizesStr = Array.isArray(col.sizes) ? col.sizes.join(', ') : (col.sizes || '');
+        await query(
+          `INSERT INTO product_images (product_id, color_name, image_path, sizes, price, stock, is_gallery, created_at)
+           VALUES ($1, $2, $3, $4, $5, $6, FALSE, NOW())`,
+          [newId, col.color_name, colImg, colSizesStr, col.price ?? null, col.stock ?? null]
+        );
       }
     }
   }
@@ -520,15 +512,11 @@ export async function pgSaveProduct(product: Partial<Product> & { name: string; 
   // Insert variant inventory into product_inventory
   if ((product as any).inventory && Array.isArray((product as any).inventory)) {
     for (const inv of (product as any).inventory) {
-      try {
-        await query(
-          `INSERT INTO product_inventory (product_id, color_name, size_name, price, stock, created_at, updated_at)
-           VALUES ($1, $2, $3, $4, $5, NOW(), NOW())`,
-          [newId, inv.color_name || 'Standard', inv.size_name || 'Default', inv.price ?? null, inv.stock || 0]
-        );
-      } catch (e) {
-        console.error('Error inserting product inventory:', e);
-      }
+      await query(
+        `INSERT INTO product_inventory (product_id, color_name, size_name, price, stock, created_at, updated_at)
+         VALUES ($1, $2, $3, $4, $5, NOW(), NOW())`,
+        [newId, inv.color_name || 'Standard', inv.size_name || 'Default', inv.price ?? null, inv.stock || 0]
+      );
     }
   }
 

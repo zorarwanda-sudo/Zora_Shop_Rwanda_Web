@@ -32,6 +32,7 @@ async function syncUploadsToFrontend() {
 }
 
 async function syncUploadToFrontend(filename: string) {
+  await fs.promises.mkdir(frontendUploadsDir, { recursive: true });
   await fs.promises.copyFile(
     path.join(uploadsDir, filename),
     path.join(frontendUploadsDir, filename)
@@ -91,12 +92,24 @@ async function removeOldProfilePicture(filename: unknown, userId: number) {
   }
 }
 
+const ALLOWED_UPLOAD_EXTENSIONS = new Set([
+  '.jpg', '.jpeg', '.png', '.gif', '.webp', '.avif', '.bmp',
+]);
+
 const storage = multer.diskStorage({
   destination: (req, file, cb) => {
-    cb(null, uploadsDir);
+    try {
+      if (!fs.existsSync(uploadsDir)) {
+        fs.mkdirSync(uploadsDir, { recursive: true });
+      }
+      cb(null, uploadsDir);
+    } catch (dirErr) {
+      cb(dirErr as Error, uploadsDir);
+    }
   },
   filename: (req, file, cb) => {
-    const ext = path.extname(file.originalname) || '.jpg';
+    const rawExt = path.extname(file.originalname || '').toLowerCase();
+    const ext = ALLOWED_UPLOAD_EXTENSIONS.has(rawExt) ? rawExt : '.jpg';
     const safeName = `${Date.now()}_${Math.floor(1000 + Math.random() * 9000)}${ext}`;
     cb(null, safeName);
   },
@@ -105,6 +118,15 @@ const storage = multer.diskStorage({
 const upload = multer({
   storage,
   limits: { fileSize: 10 * 1024 * 1024 }, // 10MB limit
+  fileFilter: (_req, file, cb) => {
+    const rawExt = path.extname(file.originalname || '').toLowerCase();
+    const isImageMime = typeof file.mimetype === 'string' && file.mimetype.startsWith('image/');
+    if (isImageMime || ALLOWED_UPLOAD_EXTENSIONS.has(rawExt)) {
+      cb(null, true);
+      return;
+    }
+    cb(new Error(`Unsupported file type: ${file.originalname || file.mimetype}. Please upload an image file.`));
+  },
 });
 
 // Support both 'file' and 'files' fields
@@ -201,7 +223,15 @@ router.post('/', (req: Request, res: Response) => {
   cpUpload(req, res, async (err) => {
     if (err) {
       console.error('File upload error:', err);
-      return res.status(400).json({ status: 'error', message: err.message });
+      let message = err.message || 'File upload failed.';
+      if (err instanceof multer.MulterError) {
+        if (err.code === 'LIMIT_FILE_SIZE') {
+          message = 'Each image must be 10 MB or smaller.';
+        } else if (err.code === 'LIMIT_UNEXPECTED_FILE' || err.code === 'LIMIT_FILE_COUNT') {
+          message = 'Too many images uploaded in one request (maximum 10 per batch).';
+        }
+      }
+      return res.status(400).json({ status: 'error', message });
     }
 
     const files = req.files as { [fieldname: string]: Express.Multer.File[] } | undefined;

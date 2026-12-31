@@ -9,6 +9,7 @@ import {
   ProductVariationsBuilder,
   type VariationColorGroup,
 } from '@/components/admin/ProductVariationsBuilder';
+import { CategoryChipSelect } from '@/components/admin/CategoryChipSelect';
 
 export default function AddProductPage() {
   const router = useRouter();
@@ -260,16 +261,33 @@ export default function AddProductPage() {
     }
 
     setSaving(true);
+    const parseJsonSafe = async (response: Response, fallbackMsg: string) => {
+      const raw = await response.text();
+      if (!raw) return {};
+      try {
+        return JSON.parse(raw);
+      } catch {
+        throw new Error(`${fallbackMsg} (HTTP ${response.status}). Check that the backend API is reachable and try again.`);
+      }
+    };
+    const friendlyError = (err: unknown) => {
+      const msg = err instanceof Error ? err.message : 'Unable to save product.';
+      if (/failed to fetch|networkerror|load failed/i.test(msg)) {
+        return 'Cannot reach the backend API. Please check your connection and backend service status, then try again.';
+      }
+      return msg;
+    };
     try {
       const uploadedPrimaryNames: string[] = [];
       if (primaryFiles.length > 0) {
         const fd = new FormData();
         primaryFiles.forEach(file => fd.append('files', file));
         const upRes = await fetch('/api/upload', { method: 'POST', credentials: 'include', body: fd });
-        const upData = await upRes.json();
-        if (upData.status === 'success' && Array.isArray(upData.filenames)) {
-          uploadedPrimaryNames.push(...upData.filenames);
+        const upData = await parseJsonSafe(upRes, 'Primary image upload failed');
+        if (!upRes.ok || upData.status !== 'success' || !Array.isArray(upData.filenames) || upData.filenames.length === 0) {
+          throw new Error(upData.message || 'Primary image upload failed. Product was not saved.');
         }
+        uploadedPrimaryNames.push(...upData.filenames);
       }
 
       let mainImage = imageUrl.trim() || 'default_product.jpg';
@@ -290,11 +308,12 @@ export default function AddProductPage() {
           const vfd = new FormData();
           g.newFiles.forEach(file => vfd.append('files', file));
           const vUpRes = await fetch('/api/upload', { method: 'POST', credentials: 'include', body: vfd });
-          const vUpData = await vUpRes.json();
-          if (vUpData.status === 'success' && Array.isArray(vUpData.filenames) && vUpData.filenames.length > 0) {
-            colorMainImage = vUpData.filenames[0];
-            vUpData.filenames.slice(1).forEach((fn: string) => extraGallery.push(fn));
+          const vUpData = await parseJsonSafe(vUpRes, `Image upload failed for color "${g.color.trim()}"`);
+          if (!vUpRes.ok || vUpData.status !== 'success' || !Array.isArray(vUpData.filenames) || vUpData.filenames.length === 0) {
+            throw new Error(vUpData.message || `Image upload failed for color "${g.color.trim()}". Product was not saved.`);
           }
+          colorMainImage = vUpData.filenames[0];
+          vUpData.filenames.slice(1).forEach((fn: string) => extraGallery.push(fn));
         }
         for (const r of g.rows) {
           const rowPrice = r.price.trim() !== '' ? Number(r.price) : Number(price || 0);
@@ -346,7 +365,7 @@ export default function AddProductPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
       });
-      const data = await res.json();
+      const data = await parseJsonSafe(res, 'Failed to save product');
       if (!res.ok || (data.status !== 'success' && !data.product)) {
         throw new Error(data.message || 'Failed to save product.');
       }
@@ -360,7 +379,7 @@ export default function AddProductPage() {
       });
       router.push('/admin/products');
     } catch (err) {
-      Swal.fire('Error', err instanceof Error ? err.message : 'Unable to save product.', 'error');
+      Swal.fire('Error', friendlyError(err), 'error');
     } finally {
       setSaving(false);
     }
@@ -623,123 +642,31 @@ export default function AddProductPage() {
               </div>
 
               {/* Categories Multi-Tag Picker */}
-              <div className="mb-3 position-relative">
-                <label className="form-label small fw-bold mb-1">
-                  Categories <span className="text-danger">*</span>
-                </label>
-                <div
-                  className="form-control d-flex flex-wrap align-items-center gap-1 p-2"
-                  style={{ minHeight: '42px', background: 'var(--bg2)', cursor: 'text' }}
-                  onClick={() => setShowCatMenu(true)}
-                >
-                  {selectedCategoryIds.map(cid => {
-                    const cat = categories.find(c => c.id === cid);
-                    if (!cat) return null;
-                    return (
-                      <span key={cid} className="badge bg-primary-subtle text-primary border border-primary-subtle d-inline-flex align-items-center gap-1 px-2 py-1" style={{ fontSize: '0.73rem' }}>
-                        {cat.name}
-                        <button
-                          type="button"
-                          className="btn-close"
-                          style={{ fontSize: '0.5rem' }}
-                          onClick={e => {
-                            e.stopPropagation();
-                            setSelectedCategoryIds(prev => prev.filter(id => id !== cid));
-                          }}
-                        />
-                      </span>
-                    );
-                  })}
-                  <input
-                    type="text"
-                    className="border-0 bg-transparent flex-grow-1"
-                    style={{ outline: 'none', minWidth: '120px', fontSize: '0.82rem', color: 'var(--text)' }}
-                    placeholder={selectedCategoryIds.length === 0 ? 'Search and add one or more categories' : 'Add category...'}
-                    value={categorySearch}
-                    onFocus={() => setShowCatMenu(true)}
-                    onBlur={() => setTimeout(() => setShowCatMenu(false), 180)}
-                    onChange={e => setCategorySearch(e.target.value)}
-                  />
-                </div>
-                {showCatMenu && filteredParents.length > 0 && (
-                  <div className="position-absolute start-0 end-0 mt-1 border rounded-3 shadow-sm overflow-auto" style={{ maxHeight: '180px', background: 'var(--card)', zIndex: 25, borderColor: 'var(--border)' }}>
-                    {filteredParents.map(c => (
-                      <button
-                        key={c.id}
-                        type="button"
-                        className="dropdown-item py-2 px-3 small text-start w-100"
-                        onMouseDown={e => {
-                          e.preventDefault();
-                          setSelectedCategoryIds(prev => [...prev, c.id]);
-                          setCategorySearch('');
-                        }}
-                      >
-                        {c.name}
-                      </button>
-                    ))}
-                  </div>
-                )}
-                <small className="text-muted d-block mt-1" style={{ fontSize: '0.7rem' }}>
-                  Add all categories that apply to this product.
-                </small>
-              </div>
+              <CategoryChipSelect
+                label="Categories"
+                required
+                categories={parentCategories}
+                allCategories={categories}
+                selectedIds={selectedCategoryIds}
+                onChange={setSelectedCategoryIds}
+                placeholder="Search and add one or more categories..."
+                helperText="Type to auto-search by English or Kinyarwanda name, press Enter or click to select."
+                chipVariant="primary"
+              />
 
               {/* Subcategory Multi-Tag Picker */}
-              <div className="mb-3 position-relative">
-                <label className="form-label small fw-bold mb-1">Subcategory</label>
-                <div
-                  className="form-control d-flex flex-wrap align-items-center gap-1 p-2"
-                  style={{ minHeight: '42px', background: 'var(--bg2)', cursor: 'text' }}
-                  onClick={() => setShowSubMenu(true)}
-                >
-                  {selectedSubcategoryIds.map(sid => {
-                    const cat = categories.find(c => c.id === sid);
-                    if (!cat) return null;
-                    return (
-                      <span key={sid} className="badge bg-secondary-subtle text-secondary border d-inline-flex align-items-center gap-1 px-2 py-1" style={{ fontSize: '0.73rem' }}>
-                        {cat.name}
-                        <button
-                          type="button"
-                          className="btn-close"
-                          style={{ fontSize: '0.5rem' }}
-                          onClick={e => {
-                            e.stopPropagation();
-                            setSelectedSubcategoryIds(prev => prev.filter(id => id !== sid));
-                          }}
-                        />
-                      </span>
-                    );
-                  })}
-                  <input
-                    type="text"
-                    className="border-0 bg-transparent flex-grow-1"
-                    style={{ outline: 'none', minWidth: '120px', fontSize: '0.82rem', color: 'var(--text)' }}
-                    placeholder={selectedSubcategoryIds.length === 0 ? 'Select subcategories (optional)' : 'Add subcategory...'}
-                    value={subcategorySearch}
-                    onFocus={() => setShowSubMenu(true)}
-                    onBlur={() => setTimeout(() => setShowSubMenu(false), 180)}
-                    onChange={e => setSubcategorySearch(e.target.value)}
-                  />
-                </div>
-                {showSubMenu && filteredChildren.length > 0 && (
-                  <div className="position-absolute start-0 end-0 mt-1 border rounded-3 shadow-sm overflow-auto" style={{ maxHeight: '180px', background: 'var(--card)', zIndex: 25, borderColor: 'var(--border)' }}>
-                    {filteredChildren.map(c => (
-                      <button
-                        key={c.id}
-                        type="button"
-                        className="dropdown-item py-2 px-3 small text-start w-100"
-                        onMouseDown={e => {
-                          e.preventDefault();
-                          setSelectedSubcategoryIds(prev => [...prev, c.id]);
-                          setSubcategorySearch('');
-                        }}
-                      >
-                        {c.name}
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
+              <CategoryChipSelect
+                label="Subcategory"
+                categories={childCategories}
+                allCategories={categories}
+                selectedIds={selectedSubcategoryIds}
+                preferredParentIds={selectedCategoryIds}
+                onChange={setSelectedSubcategoryIds}
+                placeholder="Search subcategories by name or parent..."
+                helperText="Shows parent › subcategory and prioritizes matches from your selected categories."
+                chipVariant="neutral"
+                emptyText="No subcategories available."
+              />
 
               {/* Search Tags */}
               <div>

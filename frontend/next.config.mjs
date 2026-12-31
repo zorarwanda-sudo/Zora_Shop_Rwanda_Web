@@ -1,10 +1,14 @@
 /** @type {import('next').NextConfig} */
-const BACKEND_URL = process.env.BACKEND_URL || 'http://localhost:5000';
+const BACKEND_URL = (process.env.BACKEND_URL || 'https://zora-shop-rwanda-web-backend.vercel.app').replace(/\/+$/, '');
 
 const nextConfig = {
   reactStrictMode: false,
   images: {
     unoptimized: true,
+  },
+  experimental: {
+    proxyClientMaxBodySize: '50mb',
+    proxyTimeout: 120000,
   },
   async rewrites() {
     return [

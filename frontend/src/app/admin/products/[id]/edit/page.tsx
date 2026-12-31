@@ -10,6 +10,7 @@ import {
   ProductVariationsBuilder,
   type VariationColorGroup,
 } from '@/components/admin/ProductVariationsBuilder';
+import { CategoryChipSelect } from '@/components/admin/CategoryChipSelect';
 
 const imgSrc = (path?: string | null) => {
   if (!path) return '/uploads/default_product.jpg';
@@ -297,28 +298,48 @@ export default function AdminEditProductPage() {
     list.forEach(file => fd.append('files', file));
     try {
       const res = await fetch('/api/upload', { method: 'POST', credentials: 'include', body: fd });
-      const data = await res.json();
-      if (data.status === 'success' && Array.isArray(data.filenames) && data.filenames.length > 0) {
-        const uploaded: string[] = data.filenames;
-        if (!form.image) {
-          setForm(prev => ({ ...prev, image: uploaded[0], imageUrl: '' }));
+      const raw = await res.text();
+      let data: any = {};
+      if (raw) {
+        try {
+          data = JSON.parse(raw);
+        } catch {
+          throw new Error(`Image upload failed (HTTP ${res.status}). Check that the backend API is reachable and try again.`);
         }
-        // Save uploaded photos to gallery table
-        for (const fn of uploaded) {
-          await fetch(`/api/products/${productId}/colors`, {
-            method: 'POST',
-            credentials: 'include',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ color_name: 'Gallery', image_path: fn, is_gallery: true }),
-          });
-        }
-        const colRes = await fetch(`/api/products/${productId}/colors`, { credentials: 'include', cache: 'no-store' });
-        const colData = await colRes.json().catch(() => null);
-        if (colData && Array.isArray(colData.colors)) setVariants(colData.colors);
-        Swal.fire({ toast: true, position: 'top-end', icon: 'success', title: `${uploaded.length} photo(s) added`, timer: 1400, showConfirmButton: false });
       }
-    } catch {
-      Swal.fire('Error', 'Image upload failed.', 'error');
+      if (!res.ok || data.status !== 'success' || !Array.isArray(data.filenames) || data.filenames.length === 0) {
+        throw new Error(data.message || 'Image upload failed.');
+      }
+      const uploaded: string[] = data.filenames;
+      if (!form.image) {
+        setForm(prev => ({ ...prev, image: uploaded[0], imageUrl: '' }));
+      }
+      // Save uploaded photos to gallery table
+      for (const fn of uploaded) {
+        const gRes = await fetch(`/api/products/${productId}/colors`, {
+          method: 'POST',
+          credentials: 'include',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ color_name: 'Gallery', image_path: fn, is_gallery: true }),
+        });
+        if (!gRes.ok) {
+          const gErr = await gRes.json().catch(() => ({}));
+          throw new Error(gErr.message || 'Failed to attach uploaded image to gallery.');
+        }
+      }
+      const colRes = await fetch(`/api/products/${productId}/colors`, { credentials: 'include', cache: 'no-store' });
+      const colData = await colRes.json().catch(() => null);
+      if (colData && Array.isArray(colData.colors)) setVariants(colData.colors);
+      Swal.fire({ toast: true, position: 'top-end', icon: 'success', title: `${uploaded.length} photo(s) added`, timer: 1400, showConfirmButton: false });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Image upload failed.';
+      Swal.fire(
+        'Error',
+        /failed to fetch|networkerror|load failed/i.test(msg)
+          ? 'Cannot reach the backend API. Please check your connection and backend service status, then try again.'
+          : msg,
+        'error'
+      );
     }
   };
 
@@ -382,6 +403,22 @@ export default function AdminEditProductPage() {
     }
 
     setSaving(true);
+    const parseJsonSafe = async (response: Response, fallbackMsg: string) => {
+      const raw = await response.text();
+      if (!raw) return {};
+      try {
+        return JSON.parse(raw);
+      } catch {
+        throw new Error(`${fallbackMsg} (HTTP ${response.status}). Check that the backend API is reachable and try again.`);
+      }
+    };
+    const friendlyError = (err: unknown) => {
+      const msg = err instanceof Error ? err.message : 'Unable to save product.';
+      if (/failed to fetch|networkerror|load failed/i.test(msg)) {
+        return 'Cannot reach the backend API. Please check your connection and backend service status, then try again.';
+      }
+      return msg;
+    };
     try {
       // Upload any new color-group images first
       const syncedGroups: Array<{
@@ -398,14 +435,15 @@ export default function AdminEditProductPage() {
           const vfd = new FormData();
           g.newFiles.forEach(file => vfd.append('files', file));
           const vUpRes = await fetch('/api/upload', { method: 'POST', credentials: 'include', body: vfd });
-          const vUpData = await vUpRes.json();
-          if (vUpData.status === 'success' && Array.isArray(vUpData.filenames) && vUpData.filenames.length > 0) {
-            if (!g.existingMainImage) {
-              colorMain = vUpData.filenames[0];
-              extraUploads.push(...vUpData.filenames.slice(1));
-            } else {
-              extraUploads.push(...vUpData.filenames);
-            }
+          const vUpData = await parseJsonSafe(vUpRes, `Image upload failed for color "${g.color.trim()}"`);
+          if (!vUpRes.ok || vUpData.status !== 'success' || !Array.isArray(vUpData.filenames) || vUpData.filenames.length === 0) {
+            throw new Error(vUpData.message || `Image upload failed for color "${g.color.trim()}". Changes were not saved.`);
+          }
+          if (!g.existingMainImage) {
+            colorMain = vUpData.filenames[0];
+            extraUploads.push(...vUpData.filenames.slice(1));
+          } else {
+            extraUploads.push(...vUpData.filenames);
           }
         }
         syncedGroups.push({
@@ -452,12 +490,12 @@ export default function AdminEditProductPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
       });
-      const data = await res.json();
+      const data = await parseJsonSafe(res, 'Save failed');
       if (!res.ok || data.status !== 'success') throw new Error(data.message || 'Save failed.');
       await Swal.fire({ icon: 'success', title: 'Product Updated', timer: 1300, showConfirmButton: false });
       router.push('/admin/products');
     } catch (err) {
-      Swal.fire('Error', err instanceof Error ? err.message : 'Unable to save product.', 'error');
+      Swal.fire('Error', friendlyError(err), 'error');
     } finally {
       setSaving(false);
     }
@@ -742,128 +780,31 @@ export default function AdminEditProductPage() {
               </div>
 
               {/* Categories chips */}
-              <div className="mb-3 position-relative">
-                <label className="form-label small fw-bold mb-1">
-                  Categories <span className="text-danger">*</span>
-                </label>
-                <div
-                  className="form-control d-flex flex-wrap align-items-center gap-1 p-2"
-                  style={{ minHeight: '42px', background: 'var(--bg2)', cursor: 'text' }}
-                  onClick={() => setShowCatMenu(true)}
-                >
-                  {selectedCategoryIds.map(cid => {
-                    const cat = categories.find(c => c.id === cid);
-                    if (!cat) return null;
-                    return (
-                      <span
-                        key={cid}
-                        className="badge d-inline-flex align-items-center gap-1 px-2 py-1"
-                        style={{ background: 'var(--bg3)', color: 'var(--text)', border: '1px solid var(--border)', fontSize: '0.73rem', fontWeight: 600 }}
-                      >
-                        {cat.name}
-                        <button
-                          type="button"
-                          className="btn-close"
-                          style={{ fontSize: '0.5rem' }}
-                          onClick={e => {
-                            e.stopPropagation();
-                            setSelectedCategoryIds(prev => prev.filter(id => id !== cid));
-                          }}
-                        />
-                      </span>
-                    );
-                  })}
-                  <input
-                    type="text"
-                    className="border-0 bg-transparent flex-grow-1"
-                    style={{ outline: 'none', minWidth: '80px', fontSize: '0.82rem', color: 'var(--text)' }}
-                    placeholder={selectedCategoryIds.length === 0 ? 'Add category...' : ''}
-                    value={categorySearch}
-                    onFocus={() => setShowCatMenu(true)}
-                    onBlur={() => setTimeout(() => setShowCatMenu(false), 180)}
-                    onChange={e => setCategorySearch(e.target.value)}
-                  />
-                </div>
-                {showCatMenu && filteredParents.length > 0 && (
-                  <div className="position-absolute start-0 end-0 mt-1 border rounded-3 shadow-sm overflow-auto" style={{ maxHeight: '180px', background: 'var(--card)', zIndex: 25, borderColor: 'var(--border)' }}>
-                    {filteredParents.map(c => (
-                      <button
-                        key={c.id}
-                        type="button"
-                        className="dropdown-item py-2 px-3 small text-start w-100"
-                        onMouseDown={e => {
-                          e.preventDefault();
-                          setSelectedCategoryIds(prev => [...prev, c.id]);
-                          setCategorySearch('');
-                        }}
-                      >
-                        {c.name}
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
+              <CategoryChipSelect
+                label="Categories"
+                required
+                categories={parentCategories}
+                allCategories={categories}
+                selectedIds={selectedCategoryIds}
+                onChange={setSelectedCategoryIds}
+                placeholder="Search and add one or more categories..."
+                helperText="Type to auto-search by English or Kinyarwanda name, press Enter or click to select."
+                chipVariant="primary"
+              />
 
               {/* Subcategory chips */}
-              <div className="mb-3 position-relative">
-                <label className="form-label small fw-bold mb-1">Subcategory</label>
-                <div
-                  className="form-control d-flex flex-wrap align-items-center gap-1 p-2"
-                  style={{ minHeight: '42px', background: 'var(--bg2)', cursor: 'text' }}
-                  onClick={() => setShowSubMenu(true)}
-                >
-                  {selectedSubcategoryIds.map(sid => {
-                    const cat = categories.find(c => c.id === sid);
-                    if (!cat) return null;
-                    return (
-                      <span
-                        key={sid}
-                        className="badge d-inline-flex align-items-center gap-1 px-2 py-1"
-                        style={{ background: 'var(--bg3)', color: 'var(--text)', border: '1px solid var(--border)', fontSize: '0.73rem', fontWeight: 600 }}
-                      >
-                        {cat.name}
-                        <button
-                          type="button"
-                          className="btn-close"
-                          style={{ fontSize: '0.5rem' }}
-                          onClick={e => {
-                            e.stopPropagation();
-                            setSelectedSubcategoryIds(prev => prev.filter(id => id !== sid));
-                          }}
-                        />
-                      </span>
-                    );
-                  })}
-                  <input
-                    type="text"
-                    className="border-0 bg-transparent flex-grow-1"
-                    style={{ outline: 'none', minWidth: '80px', fontSize: '0.82rem', color: 'var(--text)' }}
-                    placeholder={selectedSubcategoryIds.length === 0 ? 'Select subcategories (optional)' : ''}
-                    value={subcategorySearch}
-                    onFocus={() => setShowSubMenu(true)}
-                    onBlur={() => setTimeout(() => setShowSubMenu(false), 180)}
-                    onChange={e => setSubcategorySearch(e.target.value)}
-                  />
-                </div>
-                {showSubMenu && filteredChildren.length > 0 && (
-                  <div className="position-absolute start-0 end-0 mt-1 border rounded-3 shadow-sm overflow-auto" style={{ maxHeight: '180px', background: 'var(--card)', zIndex: 25, borderColor: 'var(--border)' }}>
-                    {filteredChildren.map(c => (
-                      <button
-                        key={c.id}
-                        type="button"
-                        className="dropdown-item py-2 px-3 small text-start w-100"
-                        onMouseDown={e => {
-                          e.preventDefault();
-                          setSelectedSubcategoryIds(prev => [...prev, c.id]);
-                          setSubcategorySearch('');
-                        }}
-                      >
-                        {c.name}
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
+              <CategoryChipSelect
+                label="Subcategory"
+                categories={childCategories}
+                allCategories={categories}
+                selectedIds={selectedSubcategoryIds}
+                preferredParentIds={selectedCategoryIds}
+                onChange={setSelectedSubcategoryIds}
+                placeholder="Search subcategories by name or parent..."
+                helperText="Shows parent › subcategory and prioritizes matches from your selected categories."
+                chipVariant="neutral"
+                emptyText="No subcategories available."
+              />
 
               {/* Search Tags chips */}
               <div>
