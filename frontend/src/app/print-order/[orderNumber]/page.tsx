@@ -73,13 +73,16 @@ export default function PrintOrderPage() {
   }
 
   const statusStyle = statusColors(order.status);
-  const shippingFee = Math.max(0, Number(order.total_amount) - itemsSubtotal);
+  const shippingFee = order.delivery_fee !== undefined && order.delivery_fee !== null
+    ? Number(order.delivery_fee)
+    : Number(order.shipping_fee ?? Math.max(0, Number(order.total_amount) - itemsSubtotal));
+  const discountAmount = Number(order.discount_amount || 0);
   const location = [
-    order.shipping_village,
-    order.shipping_cell,
-    order.shipping_sector,
-    order.shipping_district,
     order.shipping_province,
+    order.shipping_district,
+    order.shipping_sector,
+    order.shipping_cell,
+    order.shipping_village,
   ].filter(Boolean).join(', ');
 
   return (
@@ -190,7 +193,13 @@ export default function PrintOrderPage() {
 
         <div className="order-invoice-total">
           <div><span>Items Subtotal:</span><strong>{itemsSubtotal.toLocaleString()} RWF</strong></div>
-          {shippingFee > 0 && <div><span>Fee Delivery:</span><strong>{shippingFee.toLocaleString()} RWF</strong></div>}
+          {discountAmount > 0 && (
+            <div style={{ color: '#059669' }}>
+              <span>Discount{order.coupon_code ? ` (${order.coupon_code})` : ''}:</span>
+              <strong>-{discountAmount.toLocaleString()} RWF</strong>
+            </div>
+          )}
+          <div><span>Delivery Fee:</span><strong>{shippingFee > 0 ? `${shippingFee.toLocaleString()} RWF` : 'Free'}</strong></div>
           <div><span>TOTAL AMOUNT:</span><strong>{Number(order.total_amount).toLocaleString()} RWF</strong></div>
         </div>
 

@@ -969,6 +969,54 @@ function ensureUserHiddenOrdersTable(): Promise<void> {
   return userHiddenOrdersSetup;
 }
 
+let orderBreakdownColsSetup: Promise<void> | null = null;
+function ensureOrderBreakdownColumns(): Promise<void> {
+  if (!orderBreakdownColsSetup) {
+    orderBreakdownColsSetup = (async () => {
+      await query(`ALTER TABLE orders ADD COLUMN IF NOT EXISTS subtotal NUMERIC(12,2)`);
+      await query(`ALTER TABLE orders ADD COLUMN IF NOT EXISTS delivery_fee NUMERIC(12,2)`);
+      await query(`ALTER TABLE orders ADD COLUMN IF NOT EXISTS discount_amount NUMERIC(12,2)`);
+      await query(`ALTER TABLE orders ADD COLUMN IF NOT EXISTS coupon_code VARCHAR(80)`);
+    })().catch(err => {
+      orderBreakdownColsSetup = null;
+      throw err;
+    });
+  }
+  return orderBreakdownColsSetup;
+}
+
+function resolveOrderFinancials(row: any, itemsSubtotal: number) {
+  const totalAmount = Number(row.total_amount || 0);
+  const locFee = Number(row.resolved_location_fee || 0);
+  const dmFee = Number(row.resolved_method_fee || 0);
+  const computedShippingFee = Math.max(0, locFee + dmFee);
+
+  const hasStoredDeliveryFee = row.delivery_fee !== null && row.delivery_fee !== undefined && Number.isFinite(Number(row.delivery_fee));
+  const deliveryFee = hasStoredDeliveryFee
+    ? Math.max(0, Number(row.delivery_fee))
+    : computedShippingFee > 0
+      ? computedShippingFee
+      : totalAmount > itemsSubtotal
+        ? totalAmount - itemsSubtotal
+        : 0;
+
+  const hasStoredDiscount = row.discount_amount !== null && row.discount_amount !== undefined && Number.isFinite(Number(row.discount_amount));
+  const discountAmount = hasStoredDiscount
+    ? Math.max(0, Number(row.discount_amount))
+    : Math.max(0, Math.round(itemsSubtotal + deliveryFee - totalAmount));
+
+  const hasStoredSubtotal = row.subtotal !== null && row.subtotal !== undefined && Number(row.subtotal) > 0;
+  const subtotal = hasStoredSubtotal ? Number(row.subtotal) : itemsSubtotal;
+
+  return {
+    totalAmount,
+    subtotal,
+    deliveryFee,
+    discountAmount,
+    couponCode: row.coupon_code ? String(row.coupon_code) : undefined,
+  };
+}
+
 export async function pgGetOrders(options?: {
   status?: string;
   isTrash?: boolean;
@@ -977,7 +1025,7 @@ export async function pgGetOrders(options?: {
   riderId?: number;
   search?: string;
 }): Promise<Order[]> {
-  await pgProcessExpiredOrders();
+  await Promise.all([pgProcessExpiredOrders(), ensureOrderBreakdownColumns()]);
   const conditions: string[] = [];
   const params: any[] = [];
   let paramIdx = 1;
@@ -1024,10 +1072,31 @@ export async function pgGetOrders(options?: {
     SELECT 
       o.*,
       o.total_amount::float AS total_amount,
+      o.subtotal::float AS subtotal,
+      o.delivery_fee::float AS delivery_fee,
+      o.discount_amount::float AS discount_amount,
       r.first_name || ' ' || r.last_name AS rider_name,
-      r.phone AS rider_phone
+      r.phone AS rider_phone,
+      lp.name AS province_name,
+      ld.name AS district_name,
+      ls.name AS sector_name,
+      lc.name AS cell_name,
+      lv.name AS village_name,
+      dm.name AS delivery_method_name,
+      COALESCE(NULLIF(lv.delivery_fee,0), NULLIF(lc.delivery_fee,0), NULLIF(ls.delivery_fee,0), NULLIF(ld.delivery_fee,0), NULLIF(lp.delivery_fee,0), 0)::float AS resolved_location_fee,
+      COALESCE(dm.price, 0)::float AS resolved_method_fee,
+      pay.status AS latest_payment_status
     FROM orders o
     LEFT JOIN users r ON o.rider_id = r.id
+    LEFT JOIN rwanda_locations lp ON o.shipping_province = lp.id
+    LEFT JOIN rwanda_locations ld ON o.shipping_district = ld.id
+    LEFT JOIN rwanda_locations ls ON o.shipping_sector = ls.id
+    LEFT JOIN rwanda_locations lc ON o.shipping_cell = lc.id
+    LEFT JOIN rwanda_locations lv ON o.shipping_village = lv.id
+    LEFT JOIN delivery_methods dm ON o.delivery_method_id = dm.id
+    LEFT JOIN LATERAL (
+      SELECT status FROM payments WHERE order_id = o.id ORDER BY id DESC LIMIT 1
+    ) pay ON TRUE
     ${whereClause}
     ORDER BY o.created_at DESC
   `;
@@ -1067,54 +1136,77 @@ export async function pgGetOrders(options?: {
       image: item.image,
       size: item.size,
       color: item.color,
-      quantity: item.quantity,
-      price: item.price
+      quantity: Number(item.quantity || 0),
+      price: Number(item.price || 0)
     });
   });
 
-  return res.rows.map(row => ({
-    id: row.id,
-    order_number: row.order_number || `ORD-${row.id}`,
-    user_id: row.user_id,
-    customer_name: row.shipping_name || 'Customer',
-    customer_email: row.guest_email || '',
-    customer_phone: row.shipping_phone || '',
-    total_amount: row.total_amount,
-    shipping_address: row.shipping_address || '',
-    shipping_province: String(row.shipping_province || row.shipping_state || 'Kigali'),
-    shipping_district: String(row.shipping_district || row.shipping_city || 'Kigali'),
-    shipping_sector: String(row.shipping_sector || ''),
-    shipping_cell: String(row.shipping_cell || ''),
-    shipping_village: String(row.shipping_village || ''),
-    shipping_gate: row.shipping_gate || '',
-    shipping_method: row.shipping_method || 'Standard Delivery',
-    shipping_fee: 0,
-    payment_method: row.payment_method || 'Cash on Delivery',
-    payment_status: 'Pending',
-    status: row.status as OrderStatus,
-    rider_id: row.rider_id,
-    rider_name: row.rider_name,
-    rider_phone: row.rider_phone,
-    order_notes: row.order_notes || '',
-    delivery_proof: row.delivery_proof,
-    cancel_reason: row.cancel_reason || null,
-    cancelled_at: row.cancelled_at ? new Date(row.cancelled_at).toISOString() : null,
-    cancelled_by: row.cancelled_by ?? null,
-    cancelled_by_name: row.cancelled_by_name || null,
-    cancelled_by_role: row.cancelled_by_role || null,
-    deleted_at: row.deleted_at ? new Date(row.deleted_at).toISOString() : null,
-    created_at: new Date(row.created_at).toISOString(),
-    items: itemsByOrder[row.id] || []
-  }));
+  return res.rows.map(row => {
+    const orderItems = itemsByOrder[row.id] || [];
+    const itemsSubtotal = orderItems.reduce((sum, item) => sum + item.price * item.quantity, 0);
+    const fin = resolveOrderFinancials(row, itemsSubtotal);
+    const fullLocationParts = [
+      row.province_name,
+      row.district_name,
+      row.sector_name,
+      row.cell_name,
+      row.village_name,
+    ].filter(Boolean);
+    const formattedAddress = fullLocationParts.length > 0
+      ? fullLocationParts.join(', ')
+      : (row.shipping_address || '');
+
+    return {
+      id: row.id,
+      order_number: row.order_number || `ORD-${row.id}`,
+      user_id: row.user_id,
+      customer_name: row.shipping_name || 'Customer',
+      customer_email: row.guest_email || '',
+      customer_phone: row.shipping_phone || '',
+      total_amount: fin.totalAmount,
+      subtotal: fin.subtotal,
+      discount_amount: fin.discountAmount,
+      coupon_code: fin.couponCode,
+      shipping_address: formattedAddress,
+      shipping_province: String(row.province_name || row.shipping_state || ''),
+      shipping_district: String(row.district_name || row.shipping_city || ''),
+      shipping_sector: String(row.sector_name || ''),
+      shipping_cell: String(row.cell_name || ''),
+      shipping_village: String(row.village_name || ''),
+      shipping_gate: row.shipping_gate || '',
+      shipping_method: row.delivery_method_name || row.shipping_method || 'Standard Delivery',
+      shipping_fee: fin.deliveryFee,
+      delivery_fee: fin.deliveryFee,
+      payment_method: row.payment_method || 'Cash on Delivery',
+      payment_status: (row.latest_payment_status ? String(row.latest_payment_status) : 'Pending') as Order['payment_status'],
+      status: row.status as OrderStatus,
+      rider_id: row.rider_id,
+      rider_name: row.rider_name,
+      rider_phone: row.rider_phone,
+      order_notes: row.order_notes || '',
+      delivery_proof: row.delivery_proof,
+      cancel_reason: row.cancel_reason || null,
+      cancelled_at: row.cancelled_at ? new Date(row.cancelled_at).toISOString() : null,
+      cancelled_by: row.cancelled_by ?? null,
+      cancelled_by_name: row.cancelled_by_name || null,
+      cancelled_by_role: row.cancelled_by_role || null,
+      deleted_at: row.deleted_at ? new Date(row.deleted_at).toISOString() : null,
+      created_at: new Date(row.created_at).toISOString(),
+      items: orderItems
+    };
+  });
 }
 
 export async function pgGetOrderByNumber(orderNumber: string): Promise<Order | null> {
-  await pgProcessExpiredOrders();
+  await Promise.all([pgProcessExpiredOrders(), ensureOrderBreakdownColumns()]);
   const clean = orderNumber.trim();
   const sql = `
     SELECT 
       o.*,
       o.total_amount::float AS total_amount,
+      o.subtotal::float AS subtotal,
+      o.delivery_fee::float AS delivery_fee,
+      o.discount_amount::float AS discount_amount,
       r.first_name || ' ' || r.last_name AS rider_name,
       r.phone AS rider_phone,
       lp.name AS province_name,
@@ -1123,6 +1215,8 @@ export async function pgGetOrderByNumber(orderNumber: string): Promise<Order | n
       lc.name AS cell_name,
       lv.name AS village_name,
       dm.name AS delivery_method_name,
+      COALESCE(NULLIF(lv.delivery_fee,0), NULLIF(lc.delivery_fee,0), NULLIF(ls.delivery_fee,0), NULLIF(ld.delivery_fee,0), NULLIF(lp.delivery_fee,0), 0)::float AS resolved_location_fee,
+      COALESCE(dm.price, 0)::float AS resolved_method_fee,
       pay.status AS latest_payment_status
     FROM orders o
     LEFT JOIN users r ON o.rider_id = r.id
@@ -1174,9 +1268,7 @@ export async function pgGetOrderByNumber(orderNumber: string): Promise<Order | n
   }));
 
   const itemsSubtotal = items.reduce((sum, item) => sum + item.price * item.quantity, 0);
-  const totalAmount = Number(row.total_amount || 0);
-  const derivedDeliveryFee = totalAmount > itemsSubtotal ? totalAmount - itemsSubtotal : 0;
-  const derivedDiscount = itemsSubtotal > totalAmount ? itemsSubtotal - totalAmount : 0;
+  const fin = resolveOrderFinancials(row, itemsSubtotal);
 
   const fullLocationParts = [
     row.province_name,
@@ -1200,9 +1292,10 @@ export async function pgGetOrderByNumber(orderNumber: string): Promise<Order | n
     customer_name: row.shipping_name || 'Customer',
     customer_email: row.guest_email || '',
     customer_phone: row.shipping_phone || '',
-    total_amount: totalAmount,
-    subtotal: itemsSubtotal,
-    discount_amount: derivedDiscount,
+    total_amount: fin.totalAmount,
+    subtotal: fin.subtotal,
+    discount_amount: fin.discountAmount,
+    coupon_code: fin.couponCode,
     shipping_address: formattedAddress,
     shipping_province: String(row.province_name || row.shipping_state || ''),
     shipping_district: String(row.district_name || row.shipping_city || ''),
@@ -1211,8 +1304,8 @@ export async function pgGetOrderByNumber(orderNumber: string): Promise<Order | n
     shipping_village: String(row.village_name || ''),
     shipping_gate: row.shipping_gate || '',
     shipping_method: row.delivery_method_name || row.shipping_method || 'Standard Delivery',
-    shipping_fee: derivedDeliveryFee,
-    delivery_fee: derivedDeliveryFee,
+    shipping_fee: fin.deliveryFee,
+    delivery_fee: fin.deliveryFee,
     payment_method: row.payment_method || 'Cash on Delivery',
     payment_status: normalizedPayStatus as Order['payment_status'],
     status: row.status as OrderStatus,
@@ -1483,20 +1576,29 @@ export async function pgCreateOrder(data: OrderCreationData): Promise<Order> {
 
     const orderSql = `
       INSERT INTO orders (
-        order_number, user_id, guest_email, total_amount, shipping_phone,
+        order_number, user_id, guest_email, total_amount, subtotal, delivery_fee,
+        discount_amount, coupon_code, shipping_phone,
         shipping_name, shipping_address, shipping_city, shipping_state,
         shipping_country, shipping_method, delivery_method_id, payment_method,
         status, order_notes, shipping_gate, delivery_deadline, shipping_province,
         shipping_district, shipping_sector, shipping_cell, shipping_village,
         stock_deducted, created_at
-      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, TRUE, NOW())
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, TRUE, NOW())
       RETURNING id, created_at
     `;
+    await client.query(`ALTER TABLE orders ADD COLUMN IF NOT EXISTS subtotal NUMERIC(12,2)`);
+    await client.query(`ALTER TABLE orders ADD COLUMN IF NOT EXISTS delivery_fee NUMERIC(12,2)`);
+    await client.query(`ALTER TABLE orders ADD COLUMN IF NOT EXISTS discount_amount NUMERIC(12,2)`);
+    await client.query(`ALTER TABLE orders ADD COLUMN IF NOT EXISTS coupon_code VARCHAR(80)`);
     const orderRes = await client.query(orderSql, [
       orderNumber,
       data.user_id ?? null,
       data.customer_email ?? null,
       totalAmount,
+      subtotal,
+      shippingFee,
+      discount,
+      couponCode || null,
       data.customer_phone ?? null,
       data.customer_name,
       `${locations[4]!.name}, ${locations[3]!.name}`,
@@ -1549,7 +1651,15 @@ export async function pgCreateOrder(data: OrderCreationData): Promise<Order> {
       ...data,
       subtotal,
       discount_amount: discount,
+      coupon_code: couponCode || undefined,
       shipping_fee: shippingFee,
+      delivery_fee: shippingFee,
+      shipping_province: locations[0]!.name,
+      shipping_district: locations[1]!.name,
+      shipping_sector: locations[2]!.name,
+      shipping_cell: locations[3]!.name,
+      shipping_village: locations[4]!.name,
+      shipping_address: locations.map(l => l!.name).join(', '),
       total_amount: totalAmount,
       shipping_method: deliveryMethodName,
       id: orderId,
@@ -2908,9 +3018,11 @@ export async function pgUpdatePendingOrderLocation(
     const village = locationsById.get(locationIds[4])!;
     const newTotal = Math.max(0, Number(orderRow.total_amount) - oldFee + newFee);
 
+    await client.query(`ALTER TABLE orders ADD COLUMN IF NOT EXISTS delivery_fee NUMERIC(12,2)`);
     await client.query(
       `UPDATE orders
        SET total_amount = $1,
+           delivery_fee = $11,
            shipping_address = $2,
            shipping_city = $3,
            shipping_state = $4,
@@ -2931,6 +3043,7 @@ export async function pgUpdatePendingOrderLocation(
         locationIds[3],
         locationIds[4],
         orderId,
+        newFee,
       ]
     );
     await client.query('COMMIT');

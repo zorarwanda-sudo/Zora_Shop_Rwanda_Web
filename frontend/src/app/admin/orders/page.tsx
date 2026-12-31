@@ -647,23 +647,36 @@ function AdminOrdersContent() {
                       <h6 className="fw-bold mb-2 text-primary">Customer &amp; Delivery</h6>
                       <div className="small mb-1"><strong>Name:</strong> {selectedOrder.customer_name}</div>
                       <div className="small mb-1"><strong>Phone:</strong> {selectedOrder.customer_phone}</div>
-                      <div className="small mb-1"><strong>Province:</strong> {selectedOrder.shipping_province || 'Kigali City'}</div>
-                      <div className="small mb-1"><strong>District:</strong> {selectedOrder.shipping_district}</div>
-                      <div className="small mb-1"><strong>Sector:</strong> {selectedOrder.shipping_sector}</div>
-                      <div className="small"><strong>Street/Landmark:</strong> {selectedOrder.shipping_gate || selectedOrder.shipping_address || 'N/A'}</div>
+                      {selectedOrder.customer_email && (
+                        <div className="small mb-1"><strong>Email:</strong> {selectedOrder.customer_email}</div>
+                      )}
+                      <div className="small mb-1"><strong>Province:</strong> {selectedOrder.shipping_province || '—'}</div>
+                      <div className="small mb-1"><strong>District:</strong> {selectedOrder.shipping_district || '—'}</div>
+                      <div className="small mb-1"><strong>Sector:</strong> {selectedOrder.shipping_sector || '—'}</div>
+                      {selectedOrder.shipping_cell && (
+                        <div className="small mb-1"><strong>Cell:</strong> {selectedOrder.shipping_cell}</div>
+                      )}
+                      {selectedOrder.shipping_village && (
+                        <div className="small mb-1"><strong>Village:</strong> {selectedOrder.shipping_village}</div>
+                      )}
+                      {selectedOrder.shipping_gate && (
+                        <div className="small"><strong>Gate/Landmark:</strong> {selectedOrder.shipping_gate}</div>
+                      )}
                     </div>
                   </div>
                   <div className="col-md-6">
                     <div className="p-3 rounded border" style={{ background: 'var(--bg2)', borderColor: 'var(--border)' }}>
                       <h6 className="fw-bold mb-2 text-primary">Payment &amp; Summary</h6>
                       <div className="small mb-1"><strong>Payment:</strong> {selectedOrder.payment_method?.toUpperCase()}</div>
-                      <div className="small mb-1"><strong>Subtotal:</strong> {(selectedOrder.subtotal ?? (selectedOrder.total_amount - (selectedOrder.shipping_fee || 0) + (selectedOrder.discount_amount || 0))).toLocaleString()} RWF</div>
-                      <div className="small mb-1"><strong>Delivery Fee:</strong> {(selectedOrder.delivery_fee ?? selectedOrder.shipping_fee ?? 0).toLocaleString()} RWF</div>
+                      <div className="small mb-1"><strong>Subtotal:</strong> {Number(selectedOrder.subtotal ?? 0).toLocaleString()} RWF</div>
                       {Boolean(selectedOrder.discount_amount && selectedOrder.discount_amount > 0) && (
-                        <div className="small mb-1 text-success"><strong>Discount:</strong> -{selectedOrder.discount_amount?.toLocaleString()} RWF</div>
+                        <div className="small mb-1 text-success">
+                          <strong>Discount{selectedOrder.coupon_code ? ` (${selectedOrder.coupon_code})` : ''}:</strong> -{Number(selectedOrder.discount_amount).toLocaleString()} RWF
+                        </div>
                       )}
+                      <div className="small mb-1"><strong>Delivery Fee:</strong> {Number(selectedOrder.delivery_fee ?? selectedOrder.shipping_fee ?? 0).toLocaleString()} RWF</div>
                       <div className="small fw-bold text-primary h6 mb-0 mt-2">
-                        Total: {selectedOrder.total_amount?.toLocaleString()} RWF
+                        Total: {Number(selectedOrder.total_amount ?? 0).toLocaleString()} RWF
                       </div>
                     </div>
                   </div>
