@@ -167,7 +167,7 @@ function OrderStatement() {
           </div>
 
           <footer className="d-flex flex-wrap justify-content-between gap-2 pt-3 mt-4 border-top small text-muted">
-            <strong>Zora Online Shopping Rwanda · Fast Delivery in Kigali · Tel: +250 785 242 513</strong>
+            <strong>Zora Online Shopping Rwanda · Fast Delivery in Kigali · Tel: +250 791 746 046</strong>
             <span>Page 1 of 1 · Document verified electronically</span>
           </footer>
         </section>

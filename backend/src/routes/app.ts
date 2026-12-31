@@ -115,7 +115,7 @@ async function handleBootstrap(req: Request, res: Response) {
   ]);
 
   const s: Record<string, any> = dbSettings || {};
-  const phone = s.support_phone || '+250 785 242 513';
+  const phone = s.support_phone || '+250 791 746 046';
   return res.json({
     status: 'success',
     settings: {

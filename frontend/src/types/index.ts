@@ -243,6 +243,7 @@ export interface StoreSettings {
   store_open?: boolean;
   announcement_banner?: string;
   support_phone: string;
+  whatsapp_number?: string;
   support_email: string;
   support_email_sales?: string;
   support_working_hours?: string;

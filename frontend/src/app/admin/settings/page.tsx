@@ -169,6 +169,7 @@ export default function AdminSettingsPage() {
     contact_email: 'zora@gmail.com',
     support_email: 'zora@gmail.com',
     support_phone: '+250 791 746 046',
+    whatsapp_number: '+250 791 746 046',
     support_working_hours: 'All Hours 7/24',
     store_address: 'Kigali, Rwanda',
     social_instagram: '',
@@ -236,6 +237,7 @@ export default function AdminSettingsPage() {
           setForm(prev => ({
             ...prev,
             ...s,
+            whatsapp_number: s.whatsapp_number || s.support_phone || prev.whatsapp_number,
             support_email: s.support_email || s.contact_email || prev.support_email,
             contact_email: s.contact_email || s.support_email || prev.contact_email,
             promo_bar_enabled: s.promo_bar_enabled === '0' ? '0' : '1',
@@ -516,21 +518,52 @@ export default function AdminSettingsPage() {
                     />
                   </div>
                   <div className="col-md-6">
-                    <label className="set-field-label">
+                    <label className="set-field-label" htmlFor="set-support-phone">
                       <i className="fas fa-phone-alt"></i> Support Phone Number
                     </label>
                     <input
+                      id="set-support-phone"
+                      type="tel"
                       className="form-control"
                       value={form.support_phone || ''}
                       onChange={e => update('support_phone', e.target.value)}
-                      placeholder="e.g. +250 785 242 513"
+                      placeholder="e.g. +250 791 746 046"
                     />
                   </div>
                   <div className="col-md-6">
-                    <label className="set-field-label">
+                    <label className="set-field-label" htmlFor="set-whatsapp-number">
+                      <i className="fab fa-whatsapp text-success"></i> WhatsApp Number
+                    </label>
+                    <input
+                      id="set-whatsapp-number"
+                      type="tel"
+                      className="form-control"
+                      value={form.whatsapp_number || ''}
+                      onChange={e => update('whatsapp_number', e.target.value)}
+                      placeholder="e.g. +250 791 746 046"
+                      pattern="^\+?[0-9\s\-()]{8,20}$"
+                      title="Enter a valid WhatsApp phone number including country code (e.g. +250 791 746 046)."
+                    />
+                    <div className="form-text d-flex align-items-center justify-content-between flex-wrap gap-1" style={{ fontSize: '0.72rem' }}>
+                      <span>Used for &ldquo;Ask via WhatsApp&rdquo;, Contact, Returns, and Chat widget.</span>
+                      {form.whatsapp_number && (
+                        <a
+                          href={`https://wa.me/${String(form.whatsapp_number).replace(/\D/g, '')}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="text-success fw-semibold text-decoration-none"
+                        >
+                          <i className="fab fa-whatsapp me-1"></i>Test link
+                        </a>
+                      )}
+                    </div>
+                  </div>
+                  <div className="col-md-6">
+                    <label className="set-field-label" htmlFor="set-working-hours">
                       <i className="fas fa-clock"></i> Working Hours
                     </label>
                     <input
+                      id="set-working-hours"
                       className="form-control"
                       placeholder="e.g. All Hours 7/24"
                       value={form.support_working_hours || ''}

@@ -77,7 +77,7 @@ export default function RootLayout({
                     addressLocality: 'Kigali',
                     addressCountry: 'RW'
                   },
-                  telephone: '+250785242513',
+                  telephone: '+250791746046',
                   url: 'https://zorashoprw.com/'
                 }
               ]

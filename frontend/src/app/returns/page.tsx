@@ -4,7 +4,7 @@ import React from 'react';
 import Link from 'next/link';
 import { Header } from '@/components/layout/Header';
 import { Footer } from '@/components/layout/Footer';
-import { useStoreSettings } from '@/hooks/useStoreSettings';
+import { useStoreSettings, getWhatsappUrl, getWhatsappDisplay, getSupportPhoneDisplay } from '@/hooks/useStoreSettings';
 
 export default function ReturnsPage() {
   const settings = useStoreSettings();
@@ -20,7 +20,7 @@ export default function ReturnsPage() {
       number: '01',
       title: '1. Message Us on WhatsApp',
       description: <>Within <strong>7 days</strong> of delivery, send a quick message with your order code (e.g. <code>ORD-1048</code>) and the replacement size or color you would like.</>,
-      note: <> <i className="fab fa-whatsapp text-success me-1" aria-hidden="true"></i>WhatsApp: <strong>+250 785 242 513</strong></>,
+      note: <> <i className="fab fa-whatsapp text-success me-1" aria-hidden="true"></i>WhatsApp: <strong>{getWhatsappDisplay(settings)}</strong></>,
     },
     {
       number: '02',
@@ -63,7 +63,7 @@ export default function ReturnsPage() {
                 </p>
                 <div className="d-flex gap-2 flex-wrap">
                   <a
-                    href="https://wa.me/250785242513?text=Hello%20Zora%20Shop,%20I%20would%20like%20to%20request%20a%20sizing%20exchange"
+                    href={getWhatsappUrl(settings, 'Hello Zora Shop, I would like to request a sizing exchange')}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="btn btn-sm btn-success px-3 py-2 fw-bold returns-primary-link"
@@ -161,10 +161,10 @@ export default function ReturnsPage() {
         <section className="returns-cta-section">
           <div className="container text-center">
             <h2>Need a Sizing Swap Right Now?</h2>
-            <p>Our local Kigali support team is ready on WhatsApp to coordinate an exchange or answer any order questions. Email zorarwanda@gmail.com or call +250 785 242 513.</p>
+            <p>Our local Kigali support team is ready on WhatsApp to coordinate an exchange or answer any order questions. Email {settings.support_email || 'zorarwanda@gmail.com'} or call {getSupportPhoneDisplay(settings)}.</p>
             <div className="d-flex gap-2 justify-content-center flex-wrap">
               <a
-                href="https://wa.me/250785242513?text=Hello%20Zora%20Shop,%20I%20have%20a%20question%20about%20a%20return"
+                href={getWhatsappUrl(settings, 'Hello Zora Shop, I have a question about a return')}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="btn btn-sm btn-success px-4 py-2 fw-bold returns-primary-link"

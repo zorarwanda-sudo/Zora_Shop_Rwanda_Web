@@ -2307,7 +2307,7 @@ export async function pgGetUsers(): Promise<User[]> {
 
 /* ==================== SETTINGS & STATS ==================== */
 const ALLOWED_SETTINGS_KEYS = new Set([
-  'store_name', 'contact_email', 'support_phone', 'store_address',
+  'store_name', 'contact_email', 'support_phone', 'whatsapp_number', 'store_address',
   'support_email_sales', 'support_working_hours',
   'social_twitter', 'social_facebook', 'social_instagram', 'social_tiktok',
   'site_font_family', 'site_background_image',
@@ -2345,7 +2345,8 @@ export async function pgGetStoreSettings(): Promise<StoreSettings> {
     store_order_message: map['store_order_message'] || '',
     store_open: map['store_order_status'] !== 'disable',
     announcement_banner: map['promo_bar_text'] || map['store_order_message'] || '',
-    support_phone: map['support_phone'] || '+250 785 242 513',
+    support_phone: map['support_phone'] || '+250 791 746 046',
+    whatsapp_number: map['whatsapp_number'] || map['support_phone'] || '+250 791 746 046',
     support_email: map['contact_email'] || 'zora@gmail.com',
     store_address: map['store_address'] || 'Kigali, Rwanda',
     currency: 'RWF',

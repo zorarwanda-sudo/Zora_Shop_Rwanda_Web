@@ -10,7 +10,7 @@ import { Product, ProductColor, ProductReview } from '@/types';
 import { useCart } from '@/context/CartContext';
 import { useLanguage } from '@/context/LanguageContext';
 import { useAuth } from '@/context/AuthContext';
-import { useStoreSettings } from '@/hooks/useStoreSettings';
+import { useStoreSettings, getWhatsappUrl } from '@/hooks/useStoreSettings';
 import Swal from 'sweetalert2';
 import { decodeProductId } from '@/lib/productUrl';
 
@@ -811,7 +811,7 @@ export default function ProductDetailPage({ params }: { params: Promise<{ id: st
               </div>
 
               <a
-                href={`https://wa.me/250785242513?text=${whatsappMessage}`}
+                href={getWhatsappUrl(settings, decodeURIComponent(whatsappMessage))}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="product-detail-pill-btn is-whatsapp"

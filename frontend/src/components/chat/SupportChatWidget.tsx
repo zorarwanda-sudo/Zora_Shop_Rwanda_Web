@@ -2,8 +2,10 @@
 
 import React, { useState } from 'react';
 import Link from 'next/link';
+import { useStoreSettings, getWhatsappUrl } from '@/hooks/useStoreSettings';
 
 export function SupportChatWidget() {
+  const settings = useStoreSettings();
   const [isOpen, setIsOpen] = useState(false);
 
   const toggleChat = () => setIsOpen(prev => !prev);
@@ -41,7 +43,7 @@ export function SupportChatWidget() {
             <Link href="/order-track" onClick={closeChat} className="chat-link-btn">
               <span>📦 Track My Order</span> <i className="fas fa-external-link-alt"></i>
             </Link>
-            <a href="https://wa.me/250785242513" className="chat-link-btn" target="_blank" rel="noopener noreferrer">
+            <a href={getWhatsappUrl(settings)} className="chat-link-btn" target="_blank" rel="noopener noreferrer">
               <span>💬 WhatsApp Us</span>
             </a>
             <Link href="/how-to-order" onClick={closeChat} className="chat-link-btn">

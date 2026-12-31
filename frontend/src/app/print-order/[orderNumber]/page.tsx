@@ -206,7 +206,7 @@ export default function PrintOrderPage() {
         {order.order_notes && <div className="p-3 mt-4 rounded-2" style={{ background: '#f8fafc' }}><strong>Notes:</strong> {order.order_notes}</div>}
 
         <footer className="order-invoice-footer">
-          <strong>Zora Online Shopping Rwanda · Fast Delivery in Kigali · Tel: +250 785 242 513</strong>
+          <strong>Zora Online Shopping Rwanda · Fast Delivery in Kigali · Tel: +250 791 746 046</strong>
           <span>Generated on {new Date().toLocaleString()} · Thank you for shopping with Zora!</span>
         </footer>
       </section>

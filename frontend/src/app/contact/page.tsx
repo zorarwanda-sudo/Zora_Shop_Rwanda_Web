@@ -3,7 +3,7 @@
 import React, { useState } from 'react';
 import { Header } from '@/components/layout/Header';
 import { Footer } from '@/components/layout/Footer';
-import { useStoreSettings } from '@/hooks/useStoreSettings';
+import { useStoreSettings, getWhatsappUrl, getSupportPhoneDisplay, getTelUrl } from '@/hooks/useStoreSettings';
 
 const faqs = [
   {
@@ -110,7 +110,7 @@ export default function ContactPage() {
             <div className="row g-3">
               <div className="col-md-4">
                 <a
-                  href="https://wa.me/250785242513?text=Hello%20Zora%20Shop%20Rwanda,%20I%20have%20an%20inquiry"
+                  href={getWhatsappUrl(settings, 'Hello Zora Shop Rwanda, I have an inquiry')}
                   target="_blank"
                   rel="noreferrer"
                   className="contact-quick-card"
@@ -128,12 +128,12 @@ export default function ContactPage() {
                 </a>
               </div>
               <div className="col-md-4">
-                <a href="tel:+250785242513" className="contact-quick-card">
+                <a href={getTelUrl(getSupportPhoneDisplay(settings))} className="contact-quick-card">
                   <div>
                     <div className="contact-quick-kicker">Direct Call Line</div>
                     <div className="fw-bold mb-1 contact-quick-title">
                       <i className="fas fa-phone-alt text-primary me-1" aria-hidden="true"></i>
-                      +250 785 242 513
+                      {getSupportPhoneDisplay(settings)}
                     </div>
                   </div>
                   <div className="text-xs text-muted-custom mt-1">Daily 8:00 AM - 10:00 PM</div>
@@ -199,7 +199,7 @@ export default function ContactPage() {
                       <a href="https://www.tiktok.com/@zora_shoprwanda?_r=1&_t=ZS-96MWD6meeLV" target="_blank" rel="noreferrer" className="btn btn-sm btn-outline-secondary contact-social-link">
                         <i className="fab fa-tiktok me-1" aria-hidden="true"></i>TikTok
                       </a>
-                      <a href="https://wa.me/250785242513" target="_blank" rel="noreferrer" className="btn btn-sm btn-outline-success contact-social-link">
+                      <a href={getWhatsappUrl(settings)} target="_blank" rel="noreferrer" className="btn btn-sm btn-outline-success contact-social-link">
                         <i className="fab fa-whatsapp me-1" aria-hidden="true"></i>WhatsApp
                       </a>
                     </div>

@@ -429,7 +429,7 @@ export const SEED_SETTINGS: StoreSettings = {
   store_name: 'Zora Online Shopping',
   store_order_status: 'enable',
   store_order_message: 'Orders are currently disabled for store maintenance.',
-  support_phone: '+250785242513',
+  support_phone: '+250791746046',
   support_email: 'zorarwanda@gmail.com',
   store_address: 'Kigali, Rwanda',
   currency: 'RWF',

@@ -421,7 +421,7 @@ export default function RiderPortalPage() {
         <button type="button" onClick={() => setFilter('completed')} className={`btn border-0 ${filter === 'completed' ? 'text-primary' : 'text-secondary'}`}>
           <i className="fas fa-check-circle d-block fs-5 mb-1" aria-hidden="true"></i><span className="small fw-semibold">Completed</span>
         </button>
-        <a href="tel:+250785242513" className="btn border-0 text-secondary text-decoration-none">
+        <a href="tel:+250791746046" className="btn border-0 text-secondary text-decoration-none">
           <i className="fas fa-headset d-block fs-5 mb-1" aria-hidden="true"></i><span className="small fw-semibold">Dispatch Help</span>
         </a>
       </nav>
