@@ -926,12 +926,33 @@ export async function pgSaveCategory(category: Partial<Category> & { name: strin
 }
 
 export async function pgDeleteCategory(id: number): Promise<boolean> {
-  const prevRes = await query('SELECT image FROM categories WHERE id = $1', [id]);
-  const oldImage = prevRes.rows[0]?.image as string | null | undefined;
-  const res = await query('DELETE FROM categories WHERE id = $1', [id]);
+  // Recursively collect the category and all of its descendant subcategories
+  const treeRes = await query<{ id: number; image: string | null }>(
+    `WITH RECURSIVE cat_tree AS (
+       SELECT id, image FROM categories WHERE id = $1
+       UNION ALL
+       SELECT c.id, c.image FROM categories c
+       INNER JOIN cat_tree ct ON c.parent_id = ct.id
+     )
+     SELECT id, image FROM cat_tree`,
+    [id]
+  );
+
+  if (treeRes.rows.length === 0) return false;
+
+  const allIds = treeRes.rows.map(r => Number(r.id)).filter(n => Number.isInteger(n) && n > 0);
+  const oldImages = treeRes.rows
+    .map(r => r.image)
+    .filter((img): img is string => typeof img === 'string' && img.trim().length > 0);
+
+  // Detach product links cleanly before deleting parent & subcategories
+  await query('DELETE FROM product_categories WHERE category_id = ANY($1::int[])', [allIds]);
+  await query('UPDATE products SET category_id = NULL WHERE category_id = ANY($1::int[])', [allIds]);
+
+  const res = await query('DELETE FROM categories WHERE id = ANY($1::int[])', [allIds]);
   const deleted = (res.rowCount ?? 0) > 0;
-  if (deleted && oldImage) {
-    void deleteUnreferencedUploads([oldImage]).catch(err =>
+  if (deleted && oldImages.length > 0) {
+    void deleteUnreferencedUploads(oldImages).catch(err =>
       console.error('Deleted category image cleanup failed:', err)
     );
   }

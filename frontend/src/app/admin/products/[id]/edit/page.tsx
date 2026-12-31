@@ -227,10 +227,21 @@ export default function AdminEditProductPage() {
 
   const parentCategories = useMemo(() => categories.filter(c => !c.parent_id), [categories]);
   const childCategories = useMemo(() => {
-    const allChildren = categories.filter(c => !!c.parent_id);
-    if (selectedCategoryIds.length === 0) return allChildren;
-    return allChildren.filter(c => c.parent_id && selectedCategoryIds.includes(c.parent_id));
+    if (selectedCategoryIds.length === 0) return [];
+    return categories.filter(
+      c => !!c.parent_id && selectedCategoryIds.includes(c.parent_id) && !selectedCategoryIds.includes(c.id)
+    );
   }, [categories, selectedCategoryIds]);
+
+  const handleCategoriesChange = (nextIds: number[]) => {
+    setSelectedCategoryIds(nextIds);
+    setSelectedSubcategoryIds(prev =>
+      prev.filter(subId => {
+        const sub = categories.find(c => c.id === subId);
+        return Boolean(sub?.parent_id && nextIds.includes(sub.parent_id));
+      })
+    );
+  };
 
   const filteredParents = useMemo(() => {
     const q = categorySearch.trim().toLowerCase();
@@ -791,25 +802,31 @@ export default function AdminEditProductPage() {
                 categories={parentCategories}
                 allCategories={categories}
                 selectedIds={selectedCategoryIds}
-                onChange={setSelectedCategoryIds}
+                onChange={handleCategoriesChange}
                 placeholder="Search and add one or more categories..."
                 helperText="Type to auto-search by English or Kinyarwanda name, press Enter or click to select."
                 chipVariant="primary"
               />
 
-              {/* Subcategory chips */}
-              <CategoryChipSelect
-                label="Subcategory"
-                categories={childCategories}
-                allCategories={categories}
-                selectedIds={selectedSubcategoryIds}
-                preferredParentIds={selectedCategoryIds}
-                onChange={setSelectedSubcategoryIds}
-                placeholder="Search subcategories by name or parent..."
-                helperText="Shows parent › subcategory and prioritizes matches from your selected categories."
-                chipVariant="neutral"
-                emptyText="No subcategories available."
-              />
+              {/* Subcategory chips (only visible once a parent category is selected) */}
+              {selectedCategoryIds.length > 0 && (
+                <CategoryChipSelect
+                  label="Subcategory"
+                  categories={childCategories}
+                  allCategories={categories}
+                  selectedIds={selectedSubcategoryIds}
+                  preferredParentIds={selectedCategoryIds}
+                  onChange={setSelectedSubcategoryIds}
+                  placeholder={
+                    childCategories.length > 0
+                      ? 'Search subcategories of selected categories...'
+                      : 'No subcategories for selected categories'
+                  }
+                  helperText="Only subcategories belonging to your selected categories are shown. Removing a category removes its subcategories."
+                  chipVariant="neutral"
+                  emptyText="No subcategories available for the selected categories."
+                />
+              )}
 
               {/* Search Tags chips */}
               <div>
