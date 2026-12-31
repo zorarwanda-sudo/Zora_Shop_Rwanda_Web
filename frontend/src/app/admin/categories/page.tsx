@@ -87,13 +87,18 @@ export default function AdminCategoriesPage() {
     [categories]
   );
 
-  const uploadIfNeeded = async (file: File | null, fallbackUrl: string): Promise<string | undefined> => {
+  const uploadIfNeeded = async (file: File | null, fallbackUrl: string, categoryLabel?: string): Promise<string | undefined> => {
     if (file) {
       const fd = new FormData();
+      fd.append('action', 'category');
+      if (categoryLabel?.trim()) fd.append('label', categoryLabel.trim());
       fd.append('file', file);
       const up = await fetch('/api/upload', { method: 'POST', credentials: 'include', body: fd });
       const data = await up.json();
-      if (data.status === 'success' && data.filename) return data.filename;
+      if (!up.ok || data.status !== 'success') {
+        throw new Error(data.message || 'Category image upload failed.');
+      }
+      if (data.filename) return data.filename;
       if (Array.isArray(data.filenames) && data.filenames[0]) return data.filenames[0];
     }
     const trimmed = fallbackUrl.trim();
@@ -111,7 +116,7 @@ export default function AdminCategoriesPage() {
     }
     setSavingAdd(true);
     try {
-      const image = await uploadIfNeeded(addImageFile, addImageUrl);
+      const image = await uploadIfNeeded(addImageFile, addImageUrl, finalName);
       const res = await fetch('/api/categories', {
         method: 'POST',
         credentials: 'include',
@@ -159,7 +164,7 @@ export default function AdminCategoriesPage() {
     if (!finalName) return;
     setSavingEdit(true);
     try {
-      const image = await uploadIfNeeded(editImageFile, editImageUrl);
+      const image = await uploadIfNeeded(editImageFile, editImageUrl, finalName);
       const payload: Record<string, any> = {
         id: editCat.id,
         name: finalName,

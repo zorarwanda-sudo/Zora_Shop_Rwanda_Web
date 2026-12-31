@@ -62,12 +62,23 @@ function ProductColorsContent() {
   }, [selectedId]);
 
   const handleUpload = async (file: File) => {
+    const selectedProduct = products.find(p => String(p.id) === String(selectedId));
     const fd = new FormData();
+    fd.append('action', 'product_variant');
+    if (selectedProduct?.name) fd.append('label', selectedProduct.name);
+    if (newColor.color_name || newColor.variant_name) {
+      fd.append('variant', newColor.color_name || newColor.variant_name);
+    }
     fd.append('file', file);
     const res = await fetch('/api/upload', { method: 'POST', body: fd });
     const data = await res.json();
-    if (data.status === 'success' && data.filename) {
-      setNewColor(prev => ({ ...prev, image_path: data.filename }));
+    if (!res.ok || data.status !== 'success') {
+      Swal.fire('Error', data.message || 'Image upload failed.', 'error');
+      return;
+    }
+    const uploaded = data.filename || data.filenames?.[0];
+    if (uploaded) {
+      setNewColor(prev => ({ ...prev, image_path: uploaded }));
     }
   };
 

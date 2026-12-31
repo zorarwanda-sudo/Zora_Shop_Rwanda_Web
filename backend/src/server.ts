@@ -25,6 +25,7 @@ import pagesRouter from './routes/pages';
 import appRouter, { legacyApiAppHandler } from './routes/app';
 import { getStoreSettings } from './db/db';
 import { query } from './db/postgres';
+import { getUploadedFileFromDb } from './utils/uploads';
 
 dotenv.config();
 
@@ -67,13 +68,33 @@ app.use(cookieParser());
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 
-// Keep backend uploads available for API/mobile clients. The Next.js storefront
-// serves its synchronized copies directly from frontend/public/uploads.
+// Serve static bundled uploads first, then fall back to PostgreSQL-stored uploads
+// (required for persistent uploads on read-only serverless platforms like Vercel).
 const uploadsDirectory = path.resolve(__dirname, '../public/uploads');
-if (!fs.existsSync(uploadsDirectory)) {
-  fs.mkdirSync(uploadsDirectory, { recursive: true });
+if (!process.env.VERCEL && !fs.existsSync(uploadsDirectory)) {
+  try {
+    fs.mkdirSync(uploadsDirectory, { recursive: true });
+  } catch {
+    // Ignore read-only filesystem errors in serverless environments.
+  }
 }
 app.use('/uploads', express.static(uploadsDirectory));
+app.get('/uploads/:filename', async (req: Request, res: Response) => {
+  try {
+    const filename = String(req.params.filename || '');
+    const stored = await getUploadedFileFromDb(filename);
+    if (!stored) {
+      return res.status(404).json({ status: 'error', message: 'Image not found.' });
+    }
+    res.setHeader('Content-Type', stored.mime_type || 'application/octet-stream');
+    res.setHeader('Content-Length', String(stored.data.length));
+    res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+    return res.send(stored.data);
+  } catch (err: any) {
+    console.error('Failed to serve uploaded file from database:', err);
+    return res.status(500).json({ status: 'error', message: 'Unable to load image.' });
+  }
+});
 
 // Health checks
 app.get('/', (req: Request, res: Response) => {

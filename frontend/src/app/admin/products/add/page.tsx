@@ -281,6 +281,8 @@ export default function AddProductPage() {
       const uploadedPrimaryNames: string[] = [];
       if (primaryFiles.length > 0) {
         const fd = new FormData();
+        fd.append('action', 'product');
+        fd.append('label', name.trim());
         primaryFiles.forEach(file => fd.append('files', file));
         const upRes = await fetch('/api/upload', { method: 'POST', credentials: 'include', body: fd });
         const upData = await parseJsonSafe(upRes, 'Primary image upload failed');
@@ -306,6 +308,9 @@ export default function AddProductPage() {
         let colorMainImage = mainImage;
         if (g.newFiles.length > 0) {
           const vfd = new FormData();
+          vfd.append('action', 'product_variant');
+          vfd.append('label', name.trim());
+          vfd.append('variant', g.color.trim());
           g.newFiles.forEach(file => vfd.append('files', file));
           const vUpRes = await fetch('/api/upload', { method: 'POST', credentials: 'include', body: vfd });
           const vUpData = await parseJsonSafe(vUpRes, `Image upload failed for color "${g.color.trim()}"`);

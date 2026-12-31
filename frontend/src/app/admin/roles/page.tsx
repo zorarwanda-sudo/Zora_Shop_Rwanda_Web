@@ -255,17 +255,28 @@ export default function AdminRolesPage() {
       let nextBg = heroBg;
       if (heroBgFile) {
         const fd = new FormData();
+        fd.append('action', 'appearance');
+        fd.append('label', 'hero-background');
         fd.append('file', heroBgFile);
         const upRes = await fetch('/api/upload', { method: 'POST', body: fd });
         const upData = await upRes.json();
-        if (upData.status === 'success' && upData.filename) {
-          nextBg = upData.filename;
+        if (!upRes.ok || upData.status !== 'success') {
+          throw new Error(upData.message || 'Failed to upload background image.');
+        }
+        if (upData.filename || upData.filenames?.[0]) {
+          nextBg = upData.filename || upData.filenames[0];
         }
       }
       if (logoFile) {
         const fd = new FormData();
+        fd.append('action', 'logo');
+        fd.append('label', 'logo');
         fd.append('file', logoFile);
-        await fetch('/api/upload', { method: 'POST', body: fd });
+        const logoRes = await fetch('/api/upload', { method: 'POST', body: fd });
+        if (!logoRes.ok) {
+          const logoData = await logoRes.json().catch(() => ({}));
+          throw new Error(logoData.message || 'Failed to upload logo.');
+        }
       }
       const res = await fetch('/api/admin/settings', {
         method: 'PUT',

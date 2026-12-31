@@ -184,10 +184,16 @@ function AdminProductsContent() {
 
       if (newColorFile) {
         const formData = new FormData();
+        formData.append('action', 'product_variant');
+        formData.append('label', colorModalProduct.name);
+        formData.append('variant', newColorName.trim());
         formData.append('file', newColorFile);
         const upRes = await fetch('/api/upload', { method: 'POST', body: formData });
         const upData = await upRes.json();
-        if (upData.status === 'success' && upData.filenames?.[0]) {
+        if (!upRes.ok || upData.status !== 'success') {
+          throw new Error(upData.message || 'Image upload failed.');
+        }
+        if (upData.filenames?.[0]) {
           imagePath = upData.filenames[0];
         }
       }

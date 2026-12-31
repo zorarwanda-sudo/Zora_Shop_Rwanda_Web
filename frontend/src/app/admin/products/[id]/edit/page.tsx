@@ -295,6 +295,8 @@ export default function AdminEditProductPage() {
     const list = Array.from(files).filter(f => f.type.startsWith('image/'));
     if (!list.length) return;
     const fd = new FormData();
+    fd.append('action', 'product_gallery');
+    fd.append('label', form.name.trim() || `product-${productId}`);
     list.forEach(file => fd.append('files', file));
     try {
       const res = await fetch('/api/upload', { method: 'POST', credentials: 'include', body: fd });
@@ -433,6 +435,9 @@ export default function AdminEditProductPage() {
         const extraUploads: string[] = [];
         if (g.newFiles.length > 0) {
           const vfd = new FormData();
+          vfd.append('action', 'product_variant');
+          vfd.append('label', form.name.trim() || `product-${productId}`);
+          vfd.append('variant', g.color.trim());
           g.newFiles.forEach(file => vfd.append('files', file));
           const vUpRes = await fetch('/api/upload', { method: 'POST', credentials: 'include', body: vfd });
           const vUpData = await parseJsonSafe(vUpRes, `Image upload failed for color "${g.color.trim()}"`);

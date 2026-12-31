@@ -143,6 +143,8 @@ export default function RiderPortalPage() {
       let proofFilename: string | undefined;
       if (deliveryProof) {
         const formData = new FormData();
+        formData.append('action', 'delivery_proof');
+        formData.append('label', order.order_number || `order-${order.id}`);
         formData.append('file', deliveryProof);
         const uploadResponse = await fetch('/api/upload', { method: 'POST', body: formData });
         const uploadData = await uploadResponse.json();
