@@ -450,14 +450,23 @@ async function handlePlaceOrder(req: Request, res: Response) {
   const paymentMethod = String(req.body?.payment_method || 'MTN Mobile Money').trim();
   const orderNotes = String(req.body?.order_notes || 'Order placed via Zora Mobile App').trim();
   const computedTotal = items.reduce((sum, it) => sum + Number(it.price || 0) * Math.max(1, Number(it.quantity || 1)), 0);
-  const totalAmount = Number(req.body?.total_amount) > 0 ? Number(req.body.total_amount) : computedTotal;
+  const deliveryFee = Math.max(0, Number(req.body?.delivery_fee ?? req.body?.shipping_fee ?? 0));
+  const discountAmount = Math.max(0, Number(req.body?.discount_amount ?? 0));
+  const couponCode = String(req.body?.coupon_code || '').trim() || null;
+  const totalAmount = Number(req.body?.total_amount) > 0
+    ? Number(req.body.total_amount)
+    : Math.max(0, computedTotal - discountAmount) + deliveryFee;
 
   const orderNumber = `ORD-${Math.random().toString(36).slice(2, 10).toUpperCase()}`;
+  await query(`ALTER TABLE orders ADD COLUMN IF NOT EXISTS subtotal NUMERIC(12,2)`);
+  await query(`ALTER TABLE orders ADD COLUMN IF NOT EXISTS delivery_fee NUMERIC(12,2)`);
+  await query(`ALTER TABLE orders ADD COLUMN IF NOT EXISTS discount_amount NUMERIC(12,2)`);
+  await query(`ALTER TABLE orders ADD COLUMN IF NOT EXISTS coupon_code VARCHAR(80)`);
   const ordRes = await query(
-    `INSERT INTO orders (user_id, order_number, guest_email, total_amount, shipping_name, shipping_phone, shipping_address, shipping_city, payment_method, status, order_notes)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'Pending', $10)
+    `INSERT INTO orders (user_id, order_number, guest_email, total_amount, subtotal, delivery_fee, discount_amount, coupon_code, shipping_name, shipping_phone, shipping_address, shipping_city, payment_method, status, order_notes)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, 'Pending', $14)
      RETURNING id, order_number, status, total_amount, created_at`,
-    [userId, orderNumber, guestEmail, totalAmount, shippingName, shippingPhone, shippingAddress, shippingCity, paymentMethod, orderNotes]
+    [userId, orderNumber, guestEmail, totalAmount, computedTotal, deliveryFee, discountAmount, couponCode, shippingName, shippingPhone, shippingAddress, shippingCity, paymentMethod, orderNotes]
   );
   const order = ordRes.rows[0];
   for (const item of items) {

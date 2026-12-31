@@ -665,20 +665,44 @@ function AdminOrdersContent() {
                     </div>
                   </div>
                   <div className="col-md-6">
-                    <div className="p-3 rounded border" style={{ background: 'var(--bg2)', borderColor: 'var(--border)' }}>
-                      <h6 className="fw-bold mb-2 text-primary">Payment &amp; Summary</h6>
-                      <div className="small mb-1"><strong>Payment:</strong> {selectedOrder.payment_method?.toUpperCase()}</div>
-                      <div className="small mb-1"><strong>Subtotal:</strong> {Number(selectedOrder.subtotal ?? 0).toLocaleString()} RWF</div>
-                      {Boolean(selectedOrder.discount_amount && selectedOrder.discount_amount > 0) && (
-                        <div className="small mb-1 text-success">
-                          <strong>Discount{selectedOrder.coupon_code ? ` (${selectedOrder.coupon_code})` : ''}:</strong> -{Number(selectedOrder.discount_amount).toLocaleString()} RWF
+                    {(() => {
+                      const itemsSubtotal = (selectedOrder.items || []).reduce(
+                        (sum, it) => sum + Number(it.price || 0) * Math.max(0, Number(it.quantity || 0)),
+                        0
+                      );
+                      const totalAmount = Number(selectedOrder.total_amount ?? 0);
+                      const storedFee = selectedOrder.delivery_fee ?? selectedOrder.shipping_fee;
+                      const deliveryFee = storedFee !== undefined && storedFee !== null && Number.isFinite(Number(storedFee))
+                        ? Math.max(0, Number(storedFee))
+                        : totalAmount > itemsSubtotal
+                          ? totalAmount - itemsSubtotal
+                          : 0;
+                      const storedDiscount = selectedOrder.discount_amount;
+                      const discountAmount = storedDiscount !== undefined && storedDiscount !== null && Number.isFinite(Number(storedDiscount))
+                        ? Math.max(0, Number(storedDiscount))
+                        : Math.max(0, Math.round(itemsSubtotal + deliveryFee - totalAmount));
+                      const displaySubtotal = Number(selectedOrder.subtotal || 0) > 0
+                        ? Number(selectedOrder.subtotal)
+                        : itemsSubtotal;
+                      const finalTotal = Math.max(0, displaySubtotal - discountAmount) + deliveryFee;
+
+                      return (
+                        <div className="p-3 rounded border" style={{ background: 'var(--bg2)', borderColor: 'var(--border)' }}>
+                          <h6 className="fw-bold mb-2 text-primary">Payment &amp; Summary</h6>
+                          <div className="small mb-1"><strong>Payment:</strong> {selectedOrder.payment_method?.toUpperCase()}</div>
+                          <div className="small mb-1"><strong>Subtotal:</strong> {displaySubtotal.toLocaleString()} RWF</div>
+                          {discountAmount > 0 && (
+                            <div className="small mb-1 text-success">
+                              <strong>Discount{selectedOrder.coupon_code ? ` (${selectedOrder.coupon_code})` : ''}:</strong> -{discountAmount.toLocaleString()} RWF
+                            </div>
+                          )}
+                          <div className="small mb-1"><strong>Delivery Fee:</strong> {deliveryFee.toLocaleString()} RWF</div>
+                          <div className="small fw-bold text-primary h6 mb-0 mt-2">
+                            Total: {(totalAmount > 0 ? totalAmount : finalTotal).toLocaleString()} RWF
+                          </div>
                         </div>
-                      )}
-                      <div className="small mb-1"><strong>Delivery Fee:</strong> {Number(selectedOrder.delivery_fee ?? selectedOrder.shipping_fee ?? 0).toLocaleString()} RWF</div>
-                      <div className="small fw-bold text-primary h6 mb-0 mt-2">
-                        Total: {Number(selectedOrder.total_amount ?? 0).toLocaleString()} RWF
-                      </div>
-                    </div>
+                      );
+                    })()}
                   </div>
                 </div>
 

@@ -153,21 +153,21 @@ function OrderTrackContent() {
     ? (order.items || []).reduce((sum, it) => sum + Number(it.price || 0) * Number(it.quantity || 0), 0)
     : 0;
   const totalAmount = order ? Number(order.total_amount || 0) : 0;
-  const explicitFee = order ? Number(order.delivery_fee ?? order.shipping_fee ?? 0) : 0;
+  const hasExplicitFee = order !== null && (order.delivery_fee !== undefined && order.delivery_fee !== null);
   const deliveryFee = order
-    ? explicitFee > 0
-      ? explicitFee
-      : totalAmount > itemsSubtotal
-        ? totalAmount - itemsSubtotal
-        : 0
+    ? hasExplicitFee
+      ? Math.max(0, Number(order.delivery_fee))
+      : Number(order.shipping_fee || 0) > 0
+        ? Number(order.shipping_fee)
+        : totalAmount > itemsSubtotal
+          ? totalAmount - itemsSubtotal
+          : 0
     : 0;
-  const explicitDiscount = order ? Number(order.discount_amount || 0) : 0;
+  const hasExplicitDiscount = order !== null && (order.discount_amount !== undefined && order.discount_amount !== null);
   const discountAmount = order
-    ? explicitDiscount > 0
-      ? explicitDiscount
-      : itemsSubtotal + deliveryFee > totalAmount
-        ? itemsSubtotal + deliveryFee - totalAmount
-        : 0
+    ? hasExplicitDiscount
+      ? Math.max(0, Number(order.discount_amount))
+      : Math.max(0, Math.round(itemsSubtotal + deliveryFee - totalAmount))
     : 0;
   const finalTotal = totalAmount > 0 ? totalAmount : Math.max(0, itemsSubtotal - discountAmount) + deliveryFee;
   const totalQuantity = order

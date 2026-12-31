@@ -106,11 +106,18 @@ export default function OrderSuccessPage({ params }: { params: Promise<{ orderNu
     0
   );
   const totalAmount = Number(order?.total_amount || 0);
-  const discountAmount = Number(order?.discount_amount || 0);
   const shippingAndFees =
     order?.delivery_fee !== undefined && order?.delivery_fee !== null
-      ? Number(order.delivery_fee)
-      : Math.max(0, totalAmount - itemsSubtotal + discountAmount);
+      ? Math.max(0, Number(order.delivery_fee))
+      : Number(order?.shipping_fee || 0) > 0
+        ? Math.max(0, Number(order?.shipping_fee))
+        : totalAmount > itemsSubtotal
+          ? totalAmount - itemsSubtotal
+          : 0;
+  const discountAmount =
+    order?.discount_amount !== undefined && order?.discount_amount !== null
+      ? Math.max(0, Number(order.discount_amount))
+      : Math.max(0, Math.round(itemsSubtotal + shippingAndFees - totalAmount));
 
   const ussdAmount = Math.round(totalAmount);
   const ussdCodeDisplay = `*182*8*1* 675349*${ussdAmount}#`;
